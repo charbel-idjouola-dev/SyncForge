@@ -1,0 +1,80 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "syncforge"
+version = "0.0.1"
+description = "Local data protection and synchronization software."
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "COPYRIGHT"]
+authors = [{ name = "Idjouola Charbel A.A." }]
+keywords = ["backup", "synchronization", "data-protection", "local-first"]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Archiving :: Backup",
+    "Topic :: System :: Filesystems",
+]
+dependencies = []
+
+[project.optional-dependencies]
+windows = ["pywin32>=306; sys_platform == 'win32'"]
+
+[project.scripts]
+syncforge = "syncforge.main:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3,<10",
+    "pytest-cov>=6,<8",
+    "ruff>=0.14,<1",
+    "pyright>=1.1.400,<2",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/syncforge"]
+
+[tool.pytest.ini_options]
+minversion = "8.3"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+markers = [
+    "unit: unit tests",
+    "integration: integration tests",
+    "system: system tests",
+    "windows: Windows-specific tests",
+    "macos: macOS-specific tests",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["syncforge"]
+
+[tool.coverage.report]
+show_missing = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"
+line-ending = "lf"
+
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.14"
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"

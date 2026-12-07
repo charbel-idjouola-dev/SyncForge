@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+
+# Environments
+.venv/
+venv/
+.env
+.env.*
+
+# Packaging
+build/
+dist/
+*.egg-info/
+
+# Tests, coverage, tools
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Secrets and signing material
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# SyncForge runtime and local data (never commit real user data)
+.syncforge/
+*.syncforge-part
+*.db
+*.sqlite
+*.sqlite3
+user_data/
+test_data/
+backup_data/
+*.log
