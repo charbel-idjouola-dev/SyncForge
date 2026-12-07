@@ -1,0 +1,11 @@
+SyncForge
+Copyright (C) 2026 Idjouola Charbel A.A.
+Licensed under the GNU General Public License, version 3 only (see LICENSE).
+
+At the foundations stage, no third-party runtime component is bundled
+with SyncForge. Development tools (pytest, Ruff, Pyright, uv) are used to
+build and test the project and are not distributed with it.
+
+The dependency license inventory is kept in
+docs/licensing/dependency-inventory.md and must be reviewed before any
+binary distribution.
