@@ -39,7 +39,7 @@ Released builds of SyncForge must be code-signed for the same reason.
 | Scan a key | `uv run python -m syncforge.interfaces.cli.lab scan E:` |
 | Back up a folder to a key | `uv run python -m syncforge.interfaces.cli.lab backup C:\path\to\folder E:` |
 | Mirror a folder to a key | `uv run python -m syncforge.interfaces.cli.lab mirror C:\path\to\folder E:` |
-| Restore files from a key | `uv run python -m syncforge.interfaces.cli.lab restore-files Documents [file or folder] [--version N] [--to C:\\folder]` |
+| Restore files from a key | `uv run python -m syncforge.interfaces.cli.lab restore-files Documents [file or folder] [--version N] [--to C:\folder]` |
 | List the versions of a file | `uv run python -m syncforge.interfaces.cli.lab versions Documents report.pdf` |
 | Protect / unprotect a version | `uv run python -m syncforge.interfaces.cli.lab protect Documents report.pdf 1` |
 | Clean old versions of a key | `uv run python -m syncforge.interfaces.cli.lab cleanup E:` |
