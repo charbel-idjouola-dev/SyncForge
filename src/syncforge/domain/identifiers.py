@@ -22,6 +22,9 @@ VolumeId = NewType("VolumeId", UUID)
 TaskId = NewType("TaskId", UUID)
 """Identity of a task (backup, synchronization, restoration, integrity check)."""
 
+ScanId = NewType("ScanId", UUID)
+"""Identity of one scan of a folder on a volume."""
+
 OperationId = NewType("OperationId", UUID)
 """Identity of one operation performed by an engine."""
 
@@ -48,3 +51,7 @@ def new_task_id() -> TaskId:
 
 def new_operation_id() -> OperationId:
     return OperationId(uuid4())
+
+
+def new_scan_id() -> ScanId:
+    return ScanId(uuid4())
