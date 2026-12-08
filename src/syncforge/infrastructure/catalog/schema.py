@@ -183,5 +183,29 @@ CREATE TRIGGER copy_deletions_no_delete BEFORE DELETE ON copy_deletions
 BEGIN SELECT RAISE(ABORT, 'copy_deletions is append-only'); END;
 """
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3)
+SCHEMA_V4 = """
+ALTER TABLE backup_sets ADD COLUMN policy TEXT NOT NULL DEFAULT 'versioned'
+    CHECK (policy IN ('versioned', 'mirror'));
+
+ALTER TABLE stored_copies ADD COLUMN retired_at INTEGER;
+
+CREATE TABLE operation_items_v4 (
+    id INTEGER PRIMARY KEY,
+    operation_id TEXT NOT NULL REFERENCES operations (id),
+    path TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN (
+        'copied', 'unchanged', 'unstable', 'error', 'kept', 'moved', 'trashed')),
+    bytes_copied INTEGER NOT NULL DEFAULT 0 CHECK (bytes_copied >= 0),
+    reason TEXT
+) STRICT;
+
+INSERT INTO operation_items_v4 (id, operation_id, path, status, bytes_copied, reason)
+SELECT id, operation_id, path, status, bytes_copied, reason FROM operation_items;
+
+DROP TABLE operation_items;
+ALTER TABLE operation_items_v4 RENAME TO operation_items;
+CREATE INDEX operation_items_by_operation ON operation_items (operation_id, status);
+"""
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4)
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)

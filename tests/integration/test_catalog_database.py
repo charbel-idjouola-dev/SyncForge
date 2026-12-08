@@ -244,3 +244,40 @@ def test_real_upgrade_from_version_1_keeps_data_and_makes_a_backup(
     upgraded.execute("SELECT count(*) FROM backup_sets").fetchone()
     upgraded.close()
     assert path.with_name(f"{path.name}.before-v{LATEST_SCHEMA_VERSION}.bak").is_file()
+
+
+def test_upgrade_to_version_4_keeps_operation_items(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "MIGRATIONS", database.MIGRATIONS[:3])
+        patch.setattr(database, "LATEST_SCHEMA_VERSION", 3)
+        old = open_at(path)
+        add_volume(old)
+        old.execute(
+            "INSERT INTO backup_sets (id, name, source_root, destination_volume_id,"
+            " destination_root, created_at) VALUES (?, 'Docs', 'C:\\Docs', ?, 'B/Docs', 0)",
+            ("22222222-2222-2222-2222-222222222222", VOLUME_ID),
+        )
+        old.execute(
+            "INSERT INTO operations (id, kind, set_id, started_at, finished_at, status)"
+            " VALUES (?, 'backup', ?, 0, 1, 'completed')",
+            ("33333333-3333-3333-3333-333333333333", "22222222-2222-2222-2222-222222222222"),
+        )
+        old.execute(
+            "INSERT INTO operation_items (operation_id, path, status, bytes_copied)"
+            " VALUES (?, 'a.txt', 'copied', 5)",
+            ("33333333-3333-3333-3333-333333333333",),
+        )
+        old.close()
+    upgraded = open_at(path)
+    assert upgraded.execute(
+        "SELECT path, status, bytes_copied FROM operation_items"
+    ).fetchall() == [("a.txt", "copied", 5)]
+    assert upgraded.execute("SELECT policy FROM backup_sets").fetchall() == [("versioned",)]
+    upgraded.execute(
+        "INSERT INTO operation_items (operation_id, path, status) VALUES (?, 'b.txt', 'moved')",
+        ("33333333-3333-3333-3333-333333333333",),
+    )
+    assert upgraded.execute("PRAGMA foreign_key_check").fetchall() == []
+    upgraded.close()

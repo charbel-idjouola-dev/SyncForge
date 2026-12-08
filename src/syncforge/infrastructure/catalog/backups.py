@@ -10,8 +10,14 @@ from syncforge.application.errors import (
     EntryAlreadyExistsError,
     InvalidOperationError,
 )
-from syncforge.domain.backups import BackedUpFile, BackupItem, BackupSet, TrackedFile
-from syncforge.domain.enums import BackupItemStatus, OperationStatus
+from syncforge.domain.backups import (
+    BackedUpFile,
+    BackupItem,
+    BackupSet,
+    MovedFile,
+    TrackedFile,
+)
+from syncforge.domain.enums import BackupItemStatus, OperationStatus, SetPolicy
 from syncforge.domain.identifiers import (
     BackupSetId,
     FileId,
@@ -25,11 +31,11 @@ from syncforge.domain.paths import RelativePath, make_relative_path
 from syncforge.infrastructure.catalog.database import from_micros, to_micros
 from syncforge.infrastructure.catalog.volumes import guarded_transaction
 
-_SET_COLUMNS = "id, name, source_root, destination_volume_id, destination_root, created_at"
+_SET_COLUMNS = "id, name, source_root, destination_volume_id, destination_root, created_at, policy"
 
 
 def _set(row: tuple[object, ...]) -> BackupSet:
-    set_id, name, source, volume, root, created = row
+    set_id, name, source, volume, root, created, policy = row
     return BackupSet(
         id=BackupSetId(UUID(str(set_id))),
         name=str(name),
@@ -37,6 +43,7 @@ def _set(row: tuple[object, ...]) -> BackupSet:
         destination_volume_id=VolumeId(UUID(str(volume))),
         destination_root=make_relative_path(str(root)),
         created_at=from_micros(int(str(created))),
+        policy=SetPolicy(str(policy)),
     )
 
 
@@ -54,15 +61,22 @@ class SqliteBackupCatalog:
         destination_volume_id: VolumeId,
         destination_root: RelativePath,
         at: datetime,
+        policy: SetPolicy = SetPolicy.VERSIONED,
     ) -> BackupSet:
         backup_set = BackupSet(
-            new_backup_set_id(), name, source_root, destination_volume_id, destination_root, at
+            new_backup_set_id(),
+            name,
+            source_root,
+            destination_volume_id,
+            destination_root,
+            at,
+            policy,
         )
         with guarded_transaction(self._db):
             if self.find_set(name) is not None:
                 raise EntryAlreadyExistsError(f"A backup set named {name!r} already exists.")
             self._db.execute(
-                f"INSERT INTO backup_sets ({_SET_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO backup_sets ({_SET_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     str(backup_set.id),
                     name,
@@ -70,6 +84,7 @@ class SqliteBackupCatalog:
                     str(destination_volume_id),
                     str(destination_root),
                     to_micros(at),
+                    str(policy),
                 ),
             )
         return backup_set
@@ -203,6 +218,61 @@ class SqliteBackupCatalog:
             reason = None if item.bytes_copied else "Already on the destination."
             self._insert_item(
                 operation_id, BackupItem(item.source_path, status, item.bytes_copied, reason)
+            )
+
+    def record_move(self, operation_id: OperationId, move: MovedFile) -> None:
+        """A file moved or renamed on the source, reproduced by a rename on the destination."""
+        with guarded_transaction(self._db):
+            set_id, volume_id = self._running(operation_id)
+            cursor = self._db.execute(
+                "UPDATE backup_files SET source_path = ?, source_size_bytes = ?,"
+                " source_modified_time_ns = ? WHERE set_id = ? AND source_path = ? AND file_id = ?",
+                (
+                    str(move.new_path),
+                    move.size_bytes,
+                    move.modified_time_ns,
+                    set_id,
+                    str(move.old_path),
+                    str(move.file_id),
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise InvalidOperationError(f"{move.old_path} is not tracked by this set.")
+            self._db.execute(
+                "UPDATE stored_copies SET path = ? WHERE volume_id = ? AND path = ?",
+                (str(move.new_copy), volume_id, str(move.old_copy)),
+            )
+            self._insert_item(
+                operation_id,
+                BackupItem(move.new_path, BackupItemStatus.MOVED, reason=f"from {move.old_path}"),
+            )
+
+    def record_trashed(
+        self,
+        operation_id: OperationId,
+        path: RelativePath,
+        *,
+        copy: RelativePath,
+        trash_copy: RelativePath,
+        at: datetime,
+    ) -> None:
+        """A deletion confirmed by a person: the copy now lies in the trash, untracked."""
+        with guarded_transaction(self._db):
+            set_id, volume_id = self._running(operation_id)
+            cursor = self._db.execute(
+                "DELETE FROM backup_files WHERE set_id = ? AND source_path = ?",
+                (set_id, str(path)),
+            )
+            if cursor.rowcount != 1:
+                raise InvalidOperationError(f"{path} is not tracked by this set.")
+            self._db.execute(
+                "UPDATE stored_copies SET path = ?, retired_at = ?"
+                " WHERE volume_id = ? AND path = ?",
+                (str(trash_copy), to_micros(at), volume_id, str(copy)),
+            )
+            self._insert_item(
+                operation_id,
+                BackupItem(path, BackupItemStatus.TRASHED, reason=f"moved to {trash_copy}"),
             )
 
     def record_item(self, operation_id: OperationId, item: BackupItem) -> None:
