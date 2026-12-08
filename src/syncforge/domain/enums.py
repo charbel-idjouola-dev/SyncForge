@@ -63,3 +63,36 @@ class IdentificationVerdict(StrEnum):
     HINTS_MATCH = "hints_match"
     AMBIGUOUS = "ambiguous"
     NEW_VOLUME = "new_volume"
+
+
+class VolumeEventKind(StrEnum):
+    """Entries of a volume's history (append-only in the catalog)."""
+
+    ENROLLED = "enrolled"
+    SEEN = "seen"
+    LABEL_CHANGED = "label_changed"
+    IDENTITY_RESTORED = "identity_restored"
+    STATE_CHANGED = "state_changed"
+
+
+class ScanVerdict(StrEnum):
+    """What a scan concluded for one path (D04)."""
+
+    NEW = "new"
+    UNCHANGED = "unchanged"
+    MODIFIED = "modified"
+    MISSING = "missing"
+    MOVED = "moved"
+    UNREADABLE = "unreadable"
+
+
+class HashSource(StrEnum):
+    COMPUTED = "computed"
+    REUSED = "reused"
+
+
+class ScanStatus(StrEnum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+    INTERRUPTED = "interrupted"
+    FAILED = "failed"

@@ -10,93 +10,24 @@ suspends writes until a person confirms (D05.8).
 
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
 
-from syncforge.domain.enums import Confidence, IdentificationVerdict, VolumeState
+from syncforge.domain.enums import IdentificationVerdict
 from syncforge.domain.identifiers import VolumeId
 from syncforge.domain.volumes import (
+    Identification,
     KnownVolume,
     ManifestCorrupted,
     ManifestMissing,
     ManifestUnsupported,
     ManifestValid,
-    SystemHints,
     VolumeObservation,
+    hints_conflict,
+    hints_match,
 )
 
 V = IdentificationVerdict
 
-
-@dataclass(frozen=True, slots=True)
-class Identification:
-    observation: VolumeObservation
-    verdict: IdentificationVerdict
-    volume_id: VolumeId | None
-    """The identity found or claimed; ``None`` when there is no candidate."""
-    candidates: tuple[VolumeId, ...]
-    """Known volumes this one could be, when the identity is not certain."""
-    reason: str
-
-    @property
-    def confidence(self) -> Confidence:
-        match self.verdict:
-            case V.RECOGNIZED:
-                return Confidence.HIGH
-            case V.HINTS_CHANGED | V.UNKNOWN_MANIFEST | V.HINTS_MATCH:
-                return Confidence.MEDIUM
-            case _:
-                return Confidence.LOW
-
-    @property
-    def state(self) -> VolumeState:
-        match self.verdict:
-            case V.RECOGNIZED:
-                return VolumeState.ONLINE
-            case V.DUPLICATE | V.CORRUPTED | V.AMBIGUOUS:
-                return VolumeState.IDENTITY_AMBIGUOUS
-            case V.UNSUPPORTED:
-                return VolumeState.READ_ONLY
-            case _:
-                return VolumeState.IDENTIFICATION_PENDING
-
-    @property
-    def writes_allowed(self) -> bool:
-        return self.verdict is V.RECOGNIZED
-
-
-def _same_file_system(a: str, b: str) -> bool:
-    return a.casefold() == b.casefold()
-
-
-def hints_conflict(recorded: SystemHints, observed: SystemHints) -> tuple[str, ...]:
-    """Names of the hints known on both sides that differ."""
-    conflicts: list[str] = []
-    if (
-        recorded.volume_serial is not None
-        and observed.volume_serial is not None
-        and recorded.volume_serial.casefold() != observed.volume_serial.casefold()
-    ):
-        conflicts.append("volume serial")
-    if (
-        recorded.file_system is not None
-        and observed.file_system is not None
-        and not _same_file_system(recorded.file_system, observed.file_system)
-    ):
-        conflicts.append("file system")
-    if (
-        recorded.capacity_bytes is not None
-        and observed.capacity_bytes is not None
-        and recorded.capacity_bytes != observed.capacity_bytes
-    ):
-        conflicts.append("capacity")
-    return tuple(conflicts)
-
-
-def hints_match(recorded: SystemHints, observed: SystemHints) -> bool:
-    """A volume without manifest matches a known one: same serial, nothing else differs."""
-    if recorded.volume_serial is None or observed.volume_serial is None:
-        return False
-    return not hints_conflict(recorded, observed)
+__all__ = ["Identification", "hints_conflict", "hints_match", "identify_volumes"]
 
 
 def _identify_one(

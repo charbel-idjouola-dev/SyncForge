@@ -63,6 +63,23 @@ physical disk.
 
 See `docs/milestones/02-volume-identity.md` for the rules and the lab report.
 
+## Catalog and scans (milestone 03)
+
+- **Database** (`infrastructure/catalog/database.py`): SQLite in WAL mode with
+  `synchronous=FULL`, numbered migrations, a checked backup before migrating,
+  and a refusal to open a newer catalog.
+- **Volumes** (`infrastructure/catalog/volumes.py`): known volumes and their
+  append-only history (enrolled, seen, label changed, identity restored).
+- **Restoration and adoption** (`application/volumes/`): give a volume its
+  previous identity after its manifest was deleted; add a volume prepared by
+  another catalog. Both need a human confirmation.
+- **Scanner** (`engines/scanner.py`): reuses a hash when size and time are
+  unchanged, refuses a hash if the file changed while being read, reports new,
+  unchanged, modified, missing, moved and unreadable files. A missing file is
+  never a deletion; an ambiguous move is never merged.
+
+See `docs/milestones/03-catalog.md` for the schema and the lab report.
+
 ## Contract tests
 
 `tests/contracts/test_filesystem_contract.py` only uses the `VolumeAdapter`

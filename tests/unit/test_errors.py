@@ -3,6 +3,7 @@
 import pytest
 
 from syncforge.application.errors import (
+    CatalogError,
     EntryNotFoundError,
     ErrorCode,
     InsufficientSpaceError,
@@ -13,6 +14,7 @@ from syncforge.application.errors import (
     ReadOnlyVolumeError,
     StorageIOError,
     SyncForgeError,
+    UnsupportedCatalogVersionError,
     VolumeUnavailableError,
 )
 
@@ -28,6 +30,8 @@ from syncforge.application.errors import (
         (OperationCancelledError, ErrorCode.OPERATION_CANCELLED, True),
         (StorageIOError, ErrorCode.IO_ERROR, True),
         (InvalidOperationError, ErrorCode.INVALID_OPERATION, False),
+        (CatalogError, ErrorCode.CATALOG_ERROR, False),
+        (UnsupportedCatalogVersionError, ErrorCode.CATALOG_VERSION_UNSUPPORTED, False),
     ],
 )
 def test_error_codes(error_type: type[SyncForgeError], code: ErrorCode, recoverable: bool) -> None:
