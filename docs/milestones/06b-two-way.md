@@ -81,3 +81,24 @@ content.
   Explorer.
 - Several computers on the same pair.
 - Automatic conflict rules (D02.4: later).
+
+## Lab report (2026-12-08)
+
+Windows 11, the USB key `D:`, a new folder `Desktop\TestSync` (`agenda.txt`,
+`courses.txt`). The lab catalog moved to schema v7 on the first command. The
+owner also ran the tests (380 passed, 1 skipped), Ruff and Pyright on the PC.
+
+| Step | Observed |
+|---|---|
+| First `sync` (YES) | 2 to the drive; same files and contents on both sides |
+| `agenda.txt` changed and `idee.txt` added on the drive | 2 to the computer; "lundi et mardi" on the PC; the old "lundi" kept as `Sync versions\TestSync sync\agenda.syncforge-v20261208-202208.txt` |
+| `courses.txt` deleted on the PC, answer `non` | proposed, the drive copy kept, asked again |
+| Same, answer `YES` | drive copy moved to `SyncForge Trash\courses.syncforge-d20261208-202540.txt` |
+| `agenda.txt` changed on both sides | 1 conflict waiting; `conflicts` shows both sides (dates for information only) |
+| `resolve … --keep both` (YES) | `agenda.txt` = "version PC" and `agenda (key 2026-12-08).txt` = "version cle" |
+
+### Fix made after the lab
+
+New files were reported with the note "deleted on the drive, modified on the
+computer: kept" (and the reverse). The note is now given only when a file
+modified on one side was deleted on the other.
