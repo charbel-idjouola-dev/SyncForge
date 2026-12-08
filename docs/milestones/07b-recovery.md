@@ -45,3 +45,27 @@ trash, with the same preview, verification and protection as milestone 07.
 Rebuilding a catalog from the manifest on a new installation (milestone 11,
 distribution) and named restore points (D08.9, with the interface, milestone 09:
 `--at` already gives the state at a date).
+
+## Lab report (2026-12-08)
+
+Windows 11, the USB key `D:` with the backup `TestSauvegarde` and the mirror
+`TestMiroir mirror` of the previous milestones. The tool was run with
+`python -I` (isolated: SyncForge is not visible to it).
+
+| Step | Observed |
+|---|---|
+| A mirror run | `.syncforge\recovery` written; README opens in Notepad |
+| `recover.py list` | both sets, file counts, 1 deleted file in the mirror |
+| `recover.py verify` | 6 copies verified, 0 damaged, 0 missing |
+| `rapport.txt` overwritten on the key, `verify` | `DAMAGED  SyncForge Backups/TestSauvegarde/rapport.txt`; after repairing it by hand: 6 verified |
+| `extract "TestSauvegarde"` | 2 files extracted and verified |
+| `extract "TestMiroir mirror" --with-deleted` | 3 files, including `Photos/plage.txt` from the trash |
+| `restore-files "TestMiroir mirror" --deleted` | 1 to create, restored "photo de plage" |
+
+After the lab, the line "Recovery files updated" moved to the end of each run's
+output.
+
+A copy damaged on the drive while its source is unchanged is not detected by the
+next backup (it compares sizes and times only); `recover.py verify` finds it.
+Periodic integrity checks of the drives (D04.2) are planned with automation
+(milestone 08).
