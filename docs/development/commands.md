@@ -4,7 +4,7 @@
 |---|---|---|
 | Install | `uv sync --locked --all-groups` | No error |
 | Run | `uv run syncforge` | `SyncForge foundations are ready.` |
-| Tests | `uv run pytest` | macOS: `177 passed`; Windows: `177 passed, 1 skipped` (symbolic links) |
+| Tests | `uv run pytest` | macOS: `227 passed`; Windows: `227 passed, 1 skipped` (symbolic links) |
 | Coverage | `uv run pytest --cov=syncforge --cov-report=term-missing` | Coverage table |
 | Lint | `uv run ruff check .` | `All checks passed!` |
 | Format check | `uv run ruff format --check .` | `... files already formatted` |
@@ -33,3 +33,7 @@ Released builds of SyncForge must be code-signed for the same reason.
 |---|---|
 | Identify connected volumes (read only) | `uv run python -m syncforge.interfaces.cli.lab list` |
 | Prepare a USB key | `uv run python -m syncforge.interfaces.cli.lab enroll E:` |
+| Add a key prepared by another catalog | `uv run python -m syncforge.interfaces.cli.lab adopt E:` |
+| Give a key its identity back | `uv run python -m syncforge.interfaces.cli.lab restore E:` |
+| History of a key | `uv run python -m syncforge.interfaces.cli.lab history E:` |
+| Scan a key | `uv run python -m syncforge.interfaces.cli.lab scan E:` |

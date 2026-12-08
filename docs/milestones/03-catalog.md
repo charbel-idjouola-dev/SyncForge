@@ -88,3 +88,29 @@ identity, reads it back, and records an `identity_restored` event.
 - The scanner reuses hashes, detects changes during hashing, and never turns a
   missing file into a deletion (tested).
 - The USB key lab is passed and recorded.
+
+## Lab report (2026-12-08)
+
+Windows 11, the USB key of milestone 02 (`D:`, FAT32, 4.0 GB, serial
+`C052-0E64`, manifest `c719eda0-…`), with a new, empty lab catalog. The key
+also held four screenshots, only read.
+
+| Step | Observed |
+|---|---|
+| Key unknown to the new catalog | `unknown_manifest`, identity `c719eda0-…`, writes refused |
+| Adoption (`YES`) | adopted, nothing written on the key |
+| First scan | completed, 8 new files, 924,714 bytes hashed |
+| Second scan, nothing changed | 8 unchanged, 0 bytes hashed, 8 hashes reused |
+| `notes.txt` rewritten, `vacances.txt` moved to the root | `notes.txt` modified, `vacances.txt` moved (from `Photos/vacances.txt`), 29 bytes hashed |
+| `vacances.txt` deleted | reported missing, history kept |
+| Manifest deleted | `hints_match`, candidate `c719eda0-…` |
+| Restoration (`YES`) | identity `c719eda0-…` given back, `recognized` |
+| History | `enrolled`, then `identity_restored` |
+| Scan after restoration | 7 unchanged, `vacances.txt` still missing: nothing forgotten |
+
+### Fix made after the lab
+
+The first scan included `System Volume Information`, a folder Windows creates
+on every volume. Scans now skip `System Volume Information`, `$RECYCLE.BIN` and
+`RECYCLER` at the root of a volume, and files seen there earlier are not
+reported as missing.
