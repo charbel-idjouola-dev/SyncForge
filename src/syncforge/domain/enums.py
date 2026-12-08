@@ -114,3 +114,23 @@ class BackupItemStatus(StrEnum):
     UNSTABLE = "unstable"
     ERROR = "error"
     KEPT = "kept"
+
+
+class SpaceLevel(StrEnum):
+    """How full a backup volume is (D03.7)."""
+
+    NORMAL = "normal"
+    INFORMATION = "information"
+    WARNING = "warning"
+    CRITICAL = "critical"
+
+
+class RetentionVerdict(StrEnum):
+    """Why an older copy is kept, or that it may be deleted (D03.2)."""
+
+    CURRENT = "current"
+    PROTECTED = "protected"
+    RECENT = "recent"
+    DAILY = "daily"
+    WEEKLY = "weekly"
+    PRUNABLE = "prunable"
