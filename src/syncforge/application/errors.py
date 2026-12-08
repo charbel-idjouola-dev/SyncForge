@@ -18,6 +18,8 @@ class ErrorCode(StrEnum):
     OPERATION_CANCELLED = "operation_cancelled"
     IO_ERROR = "io_error"
     INVALID_OPERATION = "invalid_operation"
+    CATALOG_ERROR = "catalog_error"
+    CATALOG_VERSION_UNSUPPORTED = "catalog_version_unsupported"
 
 
 class SyncForgeError(Exception):
@@ -87,3 +89,16 @@ class TaskNotFoundError(InvalidOperationError):
 
 class InvalidTaskTransitionError(InvalidOperationError):
     """The requested change of task state is not allowed."""
+
+
+class CatalogError(SyncForgeError):
+    """The catalog could not be read or written (the change was not applied)."""
+
+    code = ErrorCode.CATALOG_ERROR
+    recoverable = False
+
+
+class UnsupportedCatalogVersionError(CatalogError):
+    """The catalog was created by a newer SyncForge; it is never downgraded."""
+
+    code = ErrorCode.CATALOG_VERSION_UNSUPPORTED

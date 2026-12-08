@@ -1,0 +1,115 @@
+"""Catalog schema migrations, applied in order (D10.11).
+
+``MIGRATIONS[n - 1]`` upgrades a catalog from version ``n - 1`` to ``n``. A
+published migration is never edited: a change always adds a new migration.
+
+Conventions: tables are STRICT; identifiers are UUID text; times are UTC
+microseconds since 1970; SHA-256 values are lowercase hexadecimal.
+"""
+
+_SHA256_CHECK = "length({column}) = 64 AND {column} NOT GLOB '*[^0-9a-f]*'"
+
+SCHEMA_V1 = f"""
+CREATE TABLE catalog_info (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE volumes (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    label TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN (
+        'online', 'offline', 'identification_pending', 'identity_ambiguous',
+        'degraded', 'read_only', 'replaced', 'retired')),
+    recorded_serial TEXT CHECK (recorded_serial IS NULL OR recorded_serial <> ''),
+    recorded_file_system TEXT CHECK (recorded_file_system IS NULL OR recorded_file_system <> ''),
+    recorded_capacity_bytes INTEGER
+        CHECK (recorded_capacity_bytes IS NULL OR recorded_capacity_bytes >= 0),
+    enrolled_at INTEGER NOT NULL,
+    last_seen_at INTEGER,
+    last_mount_point TEXT
+) STRICT;
+
+CREATE INDEX volumes_by_serial ON volumes (recorded_serial);
+
+CREATE TABLE volume_events (
+    id INTEGER PRIMARY KEY,
+    volume_id TEXT NOT NULL REFERENCES volumes (id),
+    occurred_at INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN (
+        'enrolled', 'seen', 'label_changed', 'identity_restored', 'state_changed')),
+    details TEXT NOT NULL DEFAULT '{{}}' CHECK (json_valid(details))
+) STRICT;
+
+CREATE INDEX volume_events_by_volume ON volume_events (volume_id, occurred_at);
+
+CREATE TRIGGER volume_events_no_update BEFORE UPDATE ON volume_events
+BEGIN SELECT RAISE(ABORT, 'volume_events is append-only'); END;
+
+CREATE TRIGGER volume_events_no_delete BEFORE DELETE ON volume_events
+BEGIN SELECT RAISE(ABORT, 'volume_events is append-only'); END;
+
+CREATE TABLE file_identities (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    created_at INTEGER NOT NULL,
+    origin_volume_id TEXT REFERENCES volumes (id)
+) STRICT;
+
+CREATE TABLE file_versions (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    file_id TEXT NOT NULL REFERENCES file_identities (id),
+    size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+    modified_time_ns INTEGER,
+    sha256 TEXT NOT NULL CHECK ({_SHA256_CHECK.format(column="sha256")}),
+    created_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX file_versions_by_content ON file_versions (sha256, size_bytes);
+CREATE INDEX file_versions_by_file ON file_versions (file_id, created_at);
+
+CREATE TABLE stored_copies (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    version_id TEXT NOT NULL REFERENCES file_versions (id),
+    volume_id TEXT NOT NULL REFERENCES volumes (id),
+    path TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('available', 'missing', 'suspect')),
+    last_verified_at INTEGER,
+    UNIQUE (volume_id, path)
+) STRICT;
+
+CREATE INDEX stored_copies_by_version ON stored_copies (version_id, status);
+
+CREATE TABLE scans (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    volume_id TEXT NOT NULL REFERENCES volumes (id),
+    root_path TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'interrupted', 'failed')),
+    CHECK ((status = 'running') = (finished_at IS NULL))
+) STRICT;
+
+CREATE INDEX scans_by_volume ON scans (volume_id, root_path, started_at);
+
+CREATE TABLE file_observations (
+    id INTEGER PRIMARY KEY,
+    scan_id TEXT NOT NULL REFERENCES scans (id),
+    path TEXT NOT NULL,
+    size_bytes INTEGER CHECK (size_bytes IS NULL OR size_bytes >= 0),
+    modified_time_ns INTEGER,
+    sha256 TEXT CHECK (sha256 IS NULL OR ({_SHA256_CHECK.format(column="sha256")})),
+    hash_source TEXT CHECK (hash_source IS NULL OR hash_source IN ('computed', 'reused')),
+    verdict TEXT NOT NULL CHECK (verdict IN (
+        'new', 'unchanged', 'modified', 'missing', 'moved', 'unreadable')),
+    file_id TEXT REFERENCES file_identities (id),
+    version_id TEXT REFERENCES file_versions (id),
+    moved_from TEXT,
+    note TEXT,
+    UNIQUE (scan_id, path)
+) STRICT;
+
+CREATE INDEX file_observations_by_file ON file_observations (file_id);
+"""
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1,)
+LATEST_SCHEMA_VERSION = len(MIGRATIONS)
