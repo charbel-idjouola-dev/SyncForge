@@ -47,7 +47,12 @@ from syncforge.application.errors import SyncForgeError
 from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
 from syncforge.application.volumes.adoption import adopt_volume
 from syncforge.application.volumes.enrollment import enroll_volume, read_manifest
+from syncforge.application.volumes.recovery_files import (
+    encode_recovery_manifest,
+    write_recovery_files,
+)
 from syncforge.application.volumes.restoration import restore_identity
+from syncforge.domain.backups import BackupSet
 from syncforge.domain.enums import (
     IdentificationVerdict,
     RestoreAction,
@@ -72,11 +77,13 @@ from syncforge.engines.scanner import Scanner
 from syncforge.engines.volume_identity import identify_volumes
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
+from syncforge.infrastructure.catalog.recovery import SqliteRecoveryReader
 from syncforge.infrastructure.catalog.restores import SqliteRestoreLog
 from syncforge.infrastructure.catalog.retention import SqliteRetentionCatalog
 from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
+from syncforge.infrastructure.recovery import tool_source
 
 OK, FAILED, REFUSED = 0, 1, 2
 
@@ -437,6 +444,7 @@ def _run_set(lab: Lab, source_folder: str, target: str, policy: SetPolicy) -> in
         moves=plan.moves if plan is not None else (),
         trash=trash,
     )
+    _refresh_recovery(lab, probed, result.volume_id)
     counts = ", ".join(
         f"{status}: {report.count(status)}"
         for status in sorted({item.status for item in report.items})
@@ -455,6 +463,22 @@ def _run_set(lab: Lab, source_folder: str, target: str, policy: SetPolicy) -> in
     if len(details) > SCAN_DETAILS_LIMIT:
         lab.say(f"  ... and {len(details) - SCAN_DETAILS_LIMIT} more.")
     return OK if report.status == "completed" else FAILED
+
+
+def _refresh_recovery(lab: Lab, probed: ProbedVolume, volume_id: VolumeId) -> None:
+    """Rewrite .syncforge/recovery on the drive (D08.5); a failure is reported, not fatal."""
+    try:
+        manifest = encode_recovery_manifest(
+            volume_id=volume_id,
+            generated_at=lab.now(),
+            application_version=syncforge.__version__,
+            sets=SqliteRecoveryReader(lab.catalog).sets_on(volume_id),
+        )
+        write_recovery_files(adapter_for(probed), manifest=manifest, tool_source=tool_source())
+    except SyncForgeError as error:
+        lab.say(f"Warning: the recovery files on the drive could not be updated: {error.message}")
+        return
+    lab.say("Recovery files updated on the drive (.syncforge\\recovery).")
 
 
 def _size(size: int) -> str:
@@ -574,6 +598,7 @@ def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | Non
         return FAILED
     engine = CleanupEngine(retention, clock=lab.now)
     report = engine.execute(plan, result.volume_id, adapter, result, now=now)
+    _refresh_recovery(lab, probed, result.volume_id)
     lab.say(f"Deleted {len(report.deleted)} old version(s), {_size(report.freed_bytes)} freed.")
     for copy, reason in report.skipped:
         lab.say(f"  kept     {copy.path} - {reason}")
@@ -589,8 +614,29 @@ def _drive_of(lab: Lab, volume_id: VolumeId) -> tuple[ProbedVolume, Identificati
     return None
 
 
+def _deleted_requests(
+    lab: Lab, backup_set: BackupSet, under: RelativePath | None
+) -> list[RestoreRequest]:
+    """Latest copy of every file no longer in the source (trash first, D02-b)."""
+    requests: list[RestoreRequest] = []
+    for entry in SqliteRecoveryReader(lab.catalog).read_set(backup_set).files:
+        if entry.present or not entry.copies:
+            continue
+        if under is not None and entry.path != under and under not in entry.path.parents:
+            continue
+        copy = entry.copies[-1]
+        requests.append(RestoreRequest(entry.path, copy.copy_path, copy.sha256, copy.size_bytes))
+    return requests
+
+
 def command_restore_files(
-    lab: Lab, set_name: str, file: str | None, version: int | None, to: str | None
+    lab: Lab,
+    set_name: str,
+    file: str | None,
+    version: int | None,
+    to: str | None,
+    *,
+    deleted: bool = False,
 ) -> int:
     catalog = SqliteBackupCatalog(lab.catalog)
     backup_set = catalog.find_set(set_name)
@@ -623,7 +669,12 @@ def command_restore_files(
         return REFUSED
     path = None if file is None else make_relative_path(file.replace("\\", "/"))
     tracked = catalog.tracked_files(backup_set.id)
-    if version is not None:
+    if deleted and version is not None:
+        lab.say("Choose either --deleted or --version.")
+        return REFUSED
+    if deleted:
+        requests = _deleted_requests(lab, backup_set, path)
+    elif version is not None:
         if path is None or path not in tracked:
             lab.say("--version needs one file of the backup (see the versions command).")
             return REFUSED
@@ -744,6 +795,9 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
     restore_files.add_argument("file", nargs="?", help="one file or folder (default: everything)")
     restore_files.add_argument("--version", type=int, help="older version number (one file)")
     restore_files.add_argument("--to", help="restore into this folder instead of the original")
+    restore_files.add_argument(
+        "--deleted", action="store_true", help="files deleted from the source (mirror trash)"
+    )
     cleanup = commands.add_parser("cleanup", help="delete old versions allowed by the rules")
     cleanup.add_argument("drive", help="for example E:")
     cleanup.add_argument("--as-of", help="judge the rules at this date (YYYY-MM-DD), to try them")
@@ -773,7 +827,9 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
                 lab, args.backup, args.file, args.number, protect=args.command == "protect"
             )
         case "restore-files":
-            return command_restore_files(lab, args.backup, args.file, args.version, args.to)
+            return command_restore_files(
+                lab, args.backup, args.file, args.version, args.to, deleted=args.deleted
+            )
         case _:
             return command_cleanup(lab, args.drive, args.as_of, args.free_mb)
 
