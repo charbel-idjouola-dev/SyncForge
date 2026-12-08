@@ -408,7 +408,9 @@ def test_recovery_files_and_deleted_files_of_a_mirror(lab: Session, tmp_path: Pa
     (source / "a.txt").write_bytes(b"alpha")
     (source / "b.txt").write_bytes(b"beta")
     assert lab("mirror", str(source), key.mount_point, probe=probe) == OK
-    assert "Recovery files updated" in lab.output
+    assert lab.output.rstrip().endswith(
+        "Recovery files updated on the drive (.syncforge\\recovery)."
+    )
     manifest = tmp_path / "D" / ".syncforge" / "recovery" / "recovery-manifest.json"
     assert '"name": "Work mirror"' in manifest.read_text(encoding="utf-8")
 

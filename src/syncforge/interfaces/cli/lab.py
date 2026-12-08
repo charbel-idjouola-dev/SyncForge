@@ -444,7 +444,6 @@ def _run_set(lab: Lab, source_folder: str, target: str, policy: SetPolicy) -> in
         moves=plan.moves if plan is not None else (),
         trash=trash,
     )
-    _refresh_recovery(lab, probed, result.volume_id)
     counts = ", ".join(
         f"{status}: {report.count(status)}"
         for status in sorted({item.status for item in report.items})
@@ -462,6 +461,7 @@ def _run_set(lab: Lab, source_folder: str, target: str, policy: SetPolicy) -> in
         lab.say(f"  {item.status:<10} {item.path}{reason}")
     if len(details) > SCAN_DETAILS_LIMIT:
         lab.say(f"  ... and {len(details) - SCAN_DETAILS_LIMIT} more.")
+    _refresh_recovery(lab, probed, result.volume_id)
     return OK if report.status == "completed" else FAILED
 
 
@@ -598,12 +598,12 @@ def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | Non
         return FAILED
     engine = CleanupEngine(retention, clock=lab.now)
     report = engine.execute(plan, result.volume_id, adapter, result, now=now)
-    _refresh_recovery(lab, probed, result.volume_id)
     lab.say(f"Deleted {len(report.deleted)} old version(s), {_size(report.freed_bytes)} freed.")
     for copy, reason in report.skipped:
         lab.say(f"  kept     {copy.path} - {reason}")
     for copy, reason in report.unrecorded:
         lab.say(f"  deleted but not recorded  {copy.path} - {reason}")
+    _refresh_recovery(lab, probed, result.volume_id)
     return OK if not report.skipped and not report.unrecorded else FAILED
 
 
