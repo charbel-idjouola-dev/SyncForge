@@ -1,0 +1,177 @@
+"""Volume lab commands, with a fake probe pointing at temporary folders."""
+
+import io
+import sqlite3
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from syncforge.application.ports.volumes import DriveType, ProbedVolume
+from syncforge.domain.enums import VolumeEventKind
+from syncforge.domain.volumes import SystemHints
+from syncforge.infrastructure.catalog.database import open_catalog
+from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
+from syncforge.interfaces.cli.lab import FAILED, OK, REFUSED, Lab, run
+
+pytestmark = pytest.mark.integration
+HINTS = SystemHints("C052-0E64", "FAT32", 4_000_000_000)
+
+
+class FakeProbe:
+    def __init__(self, *volumes: ProbedVolume) -> None:
+        self.volumes = volumes
+
+    def list_volumes(self) -> tuple[ProbedVolume, ...]:
+        return self.volumes
+
+
+def drive(
+    root: Path,
+    *,
+    label: str = "KEY",
+    kind: DriveType = DriveType.REMOVABLE,
+    read_only: bool = False,
+    hints: SystemHints = HINTS,
+) -> ProbedVolume:
+    root.mkdir(exist_ok=True)
+    return ProbedVolume(str(root), label, kind, read_only, hints)
+
+
+class Session:
+    """One lab catalog, driven like the command line."""
+
+    def __init__(self, catalog: sqlite3.Connection) -> None:
+        self.catalog = catalog
+        self.answer = "YES"
+        self.output = ""
+
+    def __call__(self, *argv: str, probe: FakeProbe) -> int:
+        out = io.StringIO()
+        lab = Lab(
+            probe,
+            self.catalog,
+            out,
+            lambda _: self.answer,
+            lambda: datetime(2026, 12, 8, tzinfo=UTC),
+        )
+        code = run(lab, list(argv))
+        self.output = out.getvalue()
+        return code
+
+    @property
+    def registry(self) -> SqliteVolumeRegistry:
+        return SqliteVolumeRegistry(self.catalog)
+
+
+@pytest.fixture
+def lab(tmp_path: Path) -> Iterator[Session]:
+    catalog = open_catalog(tmp_path / "lab.sqlite3", application_version="0.3.0")
+    yield Session(catalog)
+    catalog.close()
+
+
+def test_full_cycle_enrol_delete_restore(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    assert lab("list", probe=probe) == OK
+    assert "verdict: new_volume" in lab.output
+
+    assert lab("enroll", key.mount_point, probe=probe) == OK
+    identity = lab.output.rsplit(": ", 1)[1].strip()
+    assert lab("list", probe=probe) == OK
+    assert "verdict: recognized" in lab.output
+
+    (tmp_path / "D" / ".syncforge" / "volume.json").unlink()
+    assert lab("list", probe=probe) == OK
+    assert "verdict: hints_match" in lab.output
+    assert f"could be: {identity}" in lab.output
+
+    assert lab("restore", key.mount_point, probe=probe) == OK
+    assert f"Identity restored: {identity}" in lab.output
+    assert lab("list", probe=probe) == OK
+    assert f"identity: {identity}" in lab.output
+    assert "writes allowed: yes" in lab.output
+
+    assert lab("history", key.mount_point, probe=probe) == OK
+    assert "enrolled" in lab.output and "identity_restored" in lab.output
+
+
+def test_adopt_a_drive_prepared_elsewhere(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    other_path = tmp_path / "other.sqlite3"
+    other = open_catalog(other_path, application_version="0.3.0")
+    Session(other)("enroll", key.mount_point, probe=FakeProbe(key))
+    other.close()
+
+    assert lab("list", probe=FakeProbe(key)) == OK
+    assert "verdict: unknown_manifest" in lab.output
+    lab.answer = "no"
+    assert lab("adopt", key.mount_point, probe=FakeProbe(key)) == FAILED
+    assert lab.registry.known_volumes() == ()
+    lab.answer = "YES"
+    assert lab("adopt", key.mount_point, probe=FakeProbe(key)) == OK
+    assert lab("list", probe=FakeProbe(key)) == OK
+    assert "verdict: recognized" in lab.output
+
+
+def test_adopt_refuses_a_manifest_copied_from_another_drive(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    other = open_catalog(tmp_path / "other.sqlite3", application_version="0.3.0")
+    Session(other)("enroll", key.mount_point, probe=FakeProbe(key))
+    other.close()
+    copy = drive(tmp_path / "D", hints=SystemHints("9999-0000", "FAT32", 4_000_000_000))
+    assert lab("adopt", copy.mount_point, probe=FakeProbe(copy)) == FAILED
+    assert "copied from another drive" in lab.output
+    assert lab.registry.known_volumes() == ()
+
+
+def test_label_and_letter_changes_are_recorded(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    lab("enroll", key.mount_point, probe=FakeProbe(key))
+    renamed = ProbedVolume(key.mount_point, "IAMRENAMED", DriveType.REMOVABLE, False, HINTS)
+    lab("list", probe=FakeProbe(renamed))
+    (record,) = lab.registry.all_records()
+    kinds = [event.kind for event in lab.registry.events(record.volume_id)]
+    assert kinds == [VolumeEventKind.ENROLLED, VolumeEventKind.LABEL_CHANGED]
+
+
+def test_confirmation_must_be_typed_exactly(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    lab.answer = "yes"
+    assert lab("enroll", key.mount_point, probe=FakeProbe(key)) == FAILED
+    assert "Nothing was changed" in lab.output
+    assert not (tmp_path / "D" / ".syncforge").exists()
+    assert lab.registry.known_volumes() == ()
+
+
+def test_refusals(lab: Session, tmp_path: Path) -> None:
+    fixed = drive(tmp_path / "C", kind=DriveType.FIXED)
+    assert lab("enroll", fixed.mount_point, probe=FakeProbe(fixed)) == REFUSED
+    locked = drive(tmp_path / "F", read_only=True)
+    assert lab("enroll", locked.mount_point, probe=FakeProbe(locked)) == REFUSED
+    assert lab("enroll", "Z:", probe=FakeProbe()) == REFUSED
+    blank = drive(tmp_path / "G")
+    assert lab("restore", blank.mount_point, probe=FakeProbe(blank)) == REFUSED
+    assert "Nothing to restore" in lab.output
+    assert lab("adopt", blank.mount_point, probe=FakeProbe(blank)) == REFUSED
+    assert lab("history", blank.mount_point, probe=FakeProbe(blank)) == REFUSED
+
+
+def test_second_enrolment_is_refused(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    assert lab("enroll", key.mount_point, probe=FakeProbe(key)) == OK
+    assert lab("enroll", key.mount_point, probe=FakeProbe(key)) == FAILED
+    assert "already has" in lab.output
+    assert len(lab.registry.known_volumes()) == 1
+
+
+def test_damaged_manifest_blocks_writes(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    lab("enroll", key.mount_point, probe=FakeProbe(key))
+    (tmp_path / "D" / ".syncforge" / "volume.json").write_text("{}", encoding="utf-8")
+    lab("list", probe=FakeProbe(key))
+    assert "verdict: corrupted" in lab.output
+    assert "writes allowed: no" in lab.output
+    assert lab("restore", key.mount_point, probe=FakeProbe(key)) == REFUSED

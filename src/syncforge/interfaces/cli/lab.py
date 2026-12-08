@@ -1,98 +1,92 @@
-"""Volume identity lab (milestone 02): try identification on real drives.
+"""Volume lab: try identification and the catalog on real drives (Windows).
 
-Usage (Windows)::
+Usage::
 
     uv run python -m syncforge.interfaces.cli.lab list
     uv run python -m syncforge.interfaces.cli.lab enroll E:
+    uv run python -m syncforge.interfaces.cli.lab adopt E:
+    uv run python -m syncforge.interfaces.cli.lab restore E:
+    uv run python -m syncforge.interfaces.cli.lab history E:
 
-``list`` only reads. ``enroll`` writes ``.syncforge\\volume.json`` on one
-removable drive after a typed confirmation, and records the drive in a small lab
-catalog (a JSON file standing in for the SQLite catalog of milestone 03).
+``list``, ``adopt`` and ``history`` never write on a drive. ``enroll`` and ``restore``
+write only in the ``.syncforge`` folder of one removable drive, after a typed
+confirmation. The lab keeps its own catalog (``lab-catalog.sqlite3``), separate
+from the future real catalog.
 """
 
 import argparse
-import json
 import os
+import sqlite3
 import sys
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TextIO, cast
-from uuid import UUID
+from typing import TextIO
 
 import syncforge
 from syncforge.application.errors import SyncForgeError
 from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
+from syncforge.application.volumes.adoption import adopt_volume
 from syncforge.application.volumes.enrollment import enroll_volume, read_manifest
-from syncforge.domain.identifiers import VolumeId, new_volume_id
+from syncforge.application.volumes.restoration import restore_identity
+from syncforge.domain.enums import IdentificationVerdict
+from syncforge.domain.identifiers import new_volume_id
 from syncforge.domain.volumes import (
-    KnownVolume,
+    Identification,
     ManifestCorrupted,
     ManifestReading,
-    SystemHints,
     VolumeObservation,
 )
-from syncforge.engines.volume_identity import Identification, identify_volumes
+from syncforge.engines.volume_identity import identify_volumes
+from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
+from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
 
+OK, FAILED, REFUSED = 0, 1, 2
 
-def default_catalog_path() -> Path:
+
+def lab_folder() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home())
-    return Path(base) / "SyncForge" / "lab-known-volumes.json"
+    return Path(base) / "SyncForge"
 
 
-def load_catalog(path: Path) -> list[KnownVolume]:
-    if not path.exists():
-        return []
-    records = cast(list[dict[str, Any]], json.loads(path.read_text(encoding="utf-8")))
-    return [
-        KnownVolume(
-            volume_id=VolumeId(UUID(record["volume_id"])),
-            label=record["label"],
-            recorded_hints=SystemHints(**record["recorded_hints"]),
-        )
-        for record in records
-    ]
+@dataclass(frozen=True, slots=True)
+class Lab:
+    probe: VolumeProbe
+    catalog: sqlite3.Connection
+    out: TextIO
+    confirm: Callable[[str], str]
+    now: Callable[[], datetime]
 
+    @property
+    def registry(self) -> SqliteVolumeRegistry:
+        return SqliteVolumeRegistry(self.catalog)
 
-def save_catalog(path: Path, volumes: Sequence[KnownVolume]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    records = [
-        {
-            "volume_id": str(volume.volume_id),
-            "label": volume.label,
-            "recorded_hints": {
-                "volume_serial": volume.recorded_hints.volume_serial,
-                "file_system": volume.recorded_hints.file_system,
-                "capacity_bytes": volume.recorded_hints.capacity_bytes,
-            },
-        }
-        for volume in volumes
-    ]
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    def say(self, text: str) -> None:
+        print(text, file=self.out)
 
 
 def adapter_for(probed: ProbedVolume) -> LocalVolumeAdapter:
-    # The adapter's own identifier is irrelevant here: only files are read.
+    # The adapter's own identifier is irrelevant here: only files are read or written.
     return LocalVolumeAdapter(
         Path(probed.mount_point), new_volume_id(), label=probed.label or probed.mount_point
     )
 
 
-def observe(volumes: Sequence[ProbedVolume]) -> list[VolumeObservation]:
-    observations: list[VolumeObservation] = []
-    for probed in volumes:
-        manifest: ManifestReading
-        try:
-            manifest = read_manifest(adapter_for(probed))
-        except SyncForgeError as error:
-            manifest = ManifestCorrupted(f"Could not read the manifest: {error.message}")
-        observations.append(
-            VolumeObservation(probed.mount_point, probed.label, probed.hints, manifest)
-        )
-    return observations
+def observe(probed: ProbedVolume) -> VolumeObservation:
+    manifest: ManifestReading
+    try:
+        manifest = read_manifest(adapter_for(probed))
+    except SyncForgeError as error:
+        manifest = ManifestCorrupted(f"Could not read the manifest: {error.message}")
+    return VolumeObservation(probed.mount_point, probed.label, probed.hints, manifest)
+
+
+def identify_all(lab: Lab) -> list[tuple[ProbedVolume, Identification]]:
+    volumes = lab.probe.list_volumes()
+    results = identify_volumes([observe(v) for v in volumes], lab.registry.known_volumes())
+    return list(zip(volumes, results, strict=True))
 
 
 def describe(result: Identification, probed: ProbedVolume) -> str:
@@ -107,65 +101,166 @@ def describe(result: Identification, probed: ProbedVolume) -> str:
     ]
     if result.volume_id is not None:
         lines.append(f"    identity: {result.volume_id}")
-    for candidate in result.candidates:
-        if candidate != result.volume_id:
-            lines.append(f"    could be: {candidate}")
+    lines.extend(
+        f"    could be: {candidate}"
+        for candidate in result.candidates
+        if candidate != result.volume_id
+    )
     return "\n".join(lines)
 
 
-def command_list(probe: VolumeProbe, catalog_path: Path, out: TextIO) -> int:
-    volumes = probe.list_volumes()
-    results = identify_volumes(observe(volumes), load_catalog(catalog_path))
-    for result, probed in zip(results, volumes, strict=True):
-        print(describe(result, probed), file=out)
-    print(f"{len(volumes)} volume(s). Lab catalog: {catalog_path}", file=out)
-    return 0
-
-
-def command_enroll(
-    probe: VolumeProbe,
-    catalog_path: Path,
-    target: str,
-    *,
-    confirm: Callable[[str], str],
-    out: TextIO,
-    now: Callable[[], datetime] = lambda: datetime.now(UTC),
-) -> int:
+def find(lab: Lab, target: str) -> tuple[ProbedVolume, Identification] | None:
     wanted = target.rstrip("\\/").upper()
-    matches = [v for v in probe.list_volumes() if v.mount_point.rstrip("\\/").upper() == wanted]
-    if not matches:
-        print(f"No ready volume at {target}.", file=out)
-        return 2
-    probed = matches[0]
+    for probed, result in identify_all(lab):
+        if probed.mount_point.rstrip("\\/").upper() == wanted:
+            return probed, result
+    lab.say(f"No ready volume at {target}.")
+    return None
+
+
+def command_list(lab: Lab) -> int:
+    found = identify_all(lab)
+    for probed, result in found:
+        if result.writes_allowed and result.volume_id is not None:
+            lab.registry.record_seen(
+                result.volume_id,
+                label=probed.label or "",
+                mount_point=probed.mount_point,
+                at=lab.now(),
+            )
+        lab.say(describe(result, probed))
+    lab.say(f"{len(found)} volume(s).")
+    return OK
+
+
+def _writable_removable(lab: Lab, probed: ProbedVolume) -> bool:
     if probed.drive_type is not DriveType.REMOVABLE:
-        print("The lab only prepares removable drives (USB keys).", file=out)
-        return 2
+        lab.say("The lab only writes on removable drives (USB keys).")
+        return False
     if probed.read_only:
-        print("This drive is read-only.", file=out)
-        return 2
-    print(
+        lab.say("This drive is read-only.")
+        return False
+    return True
+
+
+def _confirmed(lab: Lab, message: str) -> bool:
+    lab.say(message)
+    if lab.confirm("Type YES to continue: ").strip() != "YES":
+        lab.say("Cancelled. Nothing was changed.")
+        return False
+    return True
+
+
+def command_enroll(lab: Lab, target: str) -> int:
+    found = find(lab, target)
+    if found is None:
+        return REFUSED
+    probed, _ = found
+    if not _writable_removable(lab, probed):
+        return REFUSED
+    if not _confirmed(
+        lab,
         f"SyncForge will create the folder .syncforge on {probed.mount_point} "
         f"({probed.label or 'no label'}). Your files are not touched.",
-        file=out,
-    )
-    if confirm("Type YES to continue: ").strip() != "YES":
-        print("Cancelled. Nothing was written.", file=out)
-        return 1
+    ):
+        return FAILED
     try:
         manifest = enroll_volume(
             adapter_for(probed),
             probed.hints,
-            now=now,
+            now=lab.now,
             application_version=syncforge.__version__,
+            catalog_id=catalog_id(lab.catalog),
+        )
+        lab.registry.enrol(
+            manifest.volume_id,
+            label=probed.label or "",
+            hints=probed.hints,
+            mount_point=probed.mount_point,
+            at=manifest.created_at,
         )
     except SyncForgeError as error:
-        print(f"Refused: {error.message}", file=out)
-        return 1
-    catalog = load_catalog(catalog_path)
-    catalog.append(KnownVolume(manifest.volume_id, probed.label or "", probed.hints))
-    save_catalog(catalog_path, catalog)
-    print(f"Prepared. Identity: {manifest.volume_id}", file=out)
-    return 0
+        lab.say(f"Refused: {error.message}")
+        return FAILED
+    lab.say(f"Prepared. Identity: {manifest.volume_id}")
+    return OK
+
+
+def command_adopt(lab: Lab, target: str) -> int:
+    found = find(lab, target)
+    if found is None:
+        return REFUSED
+    probed, result = found
+    if result.verdict is not IdentificationVerdict.UNKNOWN_MANIFEST:
+        lab.say(f"Nothing to adopt: the verdict is {result.verdict}.")
+        return REFUSED
+    if not _confirmed(
+        lab,
+        f"{probed.mount_point} was prepared by SyncForge as {result.volume_id} but is not in "
+        "this catalog.\nSyncForge will add it to the catalog. Nothing is written on the drive.",
+    ):
+        return FAILED
+    try:
+        volume_id = adopt_volume(adapter_for(probed), result, lab.registry, at=lab.now())
+    except SyncForgeError as error:
+        lab.say(f"Refused: {error.message}")
+        return FAILED
+    lab.say(f"Adopted: {volume_id}")
+    return OK
+
+
+def command_restore(lab: Lab, target: str) -> int:
+    found = find(lab, target)
+    if found is None:
+        return REFUSED
+    probed, result = found
+    if result.verdict is not IdentificationVerdict.HINTS_MATCH:
+        lab.say(f"Nothing to restore: the verdict is {result.verdict}.")
+        lab.say("Restoring needs a drive without manifest matching exactly one known drive.")
+        return REFUSED
+    if not _writable_removable(lab, probed):
+        return REFUSED
+    (candidate,) = result.candidates
+    record = lab.registry.get(candidate)
+    if record is None:
+        lab.say("The candidate is no longer in the catalog.")
+        return REFUSED
+    if not _confirmed(
+        lab,
+        f"{probed.mount_point} looks like the drive {candidate} "
+        f"(prepared on {record.enrolled_at:%Y-%m-%d}, last label {record.label or '(none)'!r}).\n"
+        "SyncForge will give it this identity back. Only answer YES if it is that drive.",
+    ):
+        return FAILED
+    try:
+        restore_identity(
+            adapter_for(probed),
+            result,
+            lab.registry,
+            confirmed_identity=candidate,
+            now=lab.now,
+            application_version=syncforge.__version__,
+            catalog_id=catalog_id(lab.catalog),
+        )
+    except SyncForgeError as error:
+        lab.say(f"Refused: {error.message}")
+        return FAILED
+    lab.say(f"Identity restored: {candidate}")
+    return OK
+
+
+def command_history(lab: Lab, target: str) -> int:
+    found = find(lab, target)
+    if found is None:
+        return REFUSED
+    _, result = found
+    if result.volume_id is None or lab.registry.get(result.volume_id) is None:
+        lab.say("This drive has no history in the lab catalog.")
+        return REFUSED
+    for event in lab.registry.events(result.volume_id):
+        details = ", ".join(f"{key}={value}" for key, value in event.details)
+        lab.say(f"{event.occurred_at:%Y-%m-%d %H:%M:%S} UTC  {event.kind}  {details}".rstrip())
+    return OK
 
 
 def default_probe() -> VolumeProbe:
@@ -176,21 +271,41 @@ def default_probe() -> VolumeProbe:
     return WindowsVolumeProbe()
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="syncforge-lab", description="SyncForge volume identity lab."
-    )
-    parser.add_argument("--catalog", type=Path, default=None, help="lab catalog file")
+def run(lab: Lab, argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="syncforge-lab", description="SyncForge volume lab.")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("list", help="identify every connected volume (read only)")
-    enroll = commands.add_parser("enroll", help="prepare a removable drive")
-    enroll.add_argument("drive", help="for example E:")
+    commands.add_parser("list", help="identify every connected volume (never writes on drives)")
+    for name, text in (
+        ("enroll", "prepare a removable drive"),
+        ("adopt", "add a drive prepared elsewhere to this catalog"),
+        ("restore", "give a drive whose manifest was deleted its identity back"),
+        ("history", "show the history of a drive"),
+    ):
+        commands.add_parser(name, help=text).add_argument("drive", help="for example E:")
     args = parser.parse_args(argv)
-    catalog_path: Path = args.catalog or default_catalog_path()
-    probe = default_probe()
-    if args.command == "list":
-        return command_list(probe, catalog_path, sys.stdout)
-    return command_enroll(probe, catalog_path, args.drive, confirm=input, out=sys.stdout)
+    match args.command:
+        case "list":
+            return command_list(lab)
+        case "enroll":
+            return command_enroll(lab, args.drive)
+        case "adopt":
+            return command_adopt(lab, args.drive)
+        case "restore":
+            return command_restore(lab, args.drive)
+        case _:
+            return command_history(lab, args.drive)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    folder = lab_folder()
+    catalog = open_catalog(
+        folder / "lab-catalog.sqlite3", application_version=syncforge.__version__
+    )
+    try:
+        lab = Lab(default_probe(), catalog, sys.stdout, input, lambda: datetime.now(UTC))
+        return run(lab, sys.argv[1:] if argv is None else argv)
+    finally:
+        catalog.close()
 
 
 if __name__ == "__main__":
