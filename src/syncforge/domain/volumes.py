@@ -9,6 +9,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from syncforge.domain.enums import (
+    Confidence,
+    IdentificationVerdict,
+    VolumeEventKind,
+    VolumeState,
+)
 from syncforge.domain.errors import InvalidEntityStateError
 from syncforge.domain.identifiers import VolumeId
 
@@ -88,3 +94,108 @@ class VolumeObservation:
     label: str | None
     hints: SystemHints
     manifest: ManifestReading
+
+
+@dataclass(frozen=True, slots=True)
+class VolumeRecord:
+    """Everything the catalog remembers about one volume."""
+
+    volume_id: VolumeId
+    label: str
+    state: VolumeState
+    recorded_hints: SystemHints
+    enrolled_at: datetime
+    last_seen_at: datetime | None
+    last_mount_point: str | None
+
+    def as_known(self) -> KnownVolume:
+        return KnownVolume(self.volume_id, self.label, self.recorded_hints)
+
+
+@dataclass(frozen=True, slots=True)
+class VolumeEvent:
+    """One entry of a volume's append-only history."""
+
+    kind: VolumeEventKind
+    occurred_at: datetime
+    details: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Identification:
+    observation: VolumeObservation
+    verdict: IdentificationVerdict
+    volume_id: VolumeId | None
+    """The identity found or claimed; ``None`` when there is no candidate."""
+    candidates: tuple[VolumeId, ...]
+    """Known volumes this one could be, when the identity is not certain."""
+    reason: str
+
+    @property
+    def confidence(self) -> Confidence:
+        match self.verdict:
+            case IdentificationVerdict.RECOGNIZED:
+                return Confidence.HIGH
+            case (
+                IdentificationVerdict.HINTS_CHANGED
+                | IdentificationVerdict.UNKNOWN_MANIFEST
+                | IdentificationVerdict.HINTS_MATCH
+            ):
+                return Confidence.MEDIUM
+            case _:
+                return Confidence.LOW
+
+    @property
+    def state(self) -> VolumeState:
+        match self.verdict:
+            case IdentificationVerdict.RECOGNIZED:
+                return VolumeState.ONLINE
+            case (
+                IdentificationVerdict.DUPLICATE
+                | IdentificationVerdict.CORRUPTED
+                | IdentificationVerdict.AMBIGUOUS
+            ):
+                return VolumeState.IDENTITY_AMBIGUOUS
+            case IdentificationVerdict.UNSUPPORTED:
+                return VolumeState.READ_ONLY
+            case _:
+                return VolumeState.IDENTIFICATION_PENDING
+
+    @property
+    def writes_allowed(self) -> bool:
+        return self.verdict is IdentificationVerdict.RECOGNIZED
+
+
+def _same_file_system(a: str, b: str) -> bool:
+    return a.casefold() == b.casefold()
+
+
+def hints_conflict(recorded: SystemHints, observed: SystemHints) -> tuple[str, ...]:
+    """Names of the hints known on both sides that differ."""
+    conflicts: list[str] = []
+    if (
+        recorded.volume_serial is not None
+        and observed.volume_serial is not None
+        and recorded.volume_serial.casefold() != observed.volume_serial.casefold()
+    ):
+        conflicts.append("volume serial")
+    if (
+        recorded.file_system is not None
+        and observed.file_system is not None
+        and not _same_file_system(recorded.file_system, observed.file_system)
+    ):
+        conflicts.append("file system")
+    if (
+        recorded.capacity_bytes is not None
+        and observed.capacity_bytes is not None
+        and recorded.capacity_bytes != observed.capacity_bytes
+    ):
+        conflicts.append("capacity")
+    return tuple(conflicts)
+
+
+def hints_match(recorded: SystemHints, observed: SystemHints) -> bool:
+    """A volume without manifest matches a known one: same serial, nothing else differs."""
+    if recorded.volume_serial is None or observed.volume_serial is None:
+        return False
+    return not hints_conflict(recorded, observed)

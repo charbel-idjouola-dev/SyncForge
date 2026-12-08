@@ -63,3 +63,13 @@ class IdentificationVerdict(StrEnum):
     HINTS_MATCH = "hints_match"
     AMBIGUOUS = "ambiguous"
     NEW_VOLUME = "new_volume"
+
+
+class VolumeEventKind(StrEnum):
+    """Entries of a volume's history (append-only in the catalog)."""
+
+    ENROLLED = "enrolled"
+    SEEN = "seen"
+    LABEL_CHANGED = "label_changed"
+    IDENTITY_RESTORED = "identity_restored"
+    STATE_CHANGED = "state_changed"
