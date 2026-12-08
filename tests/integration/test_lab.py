@@ -1,81 +1,20 @@
 """Volume lab commands, with a fake probe pointing at temporary folders."""
 
-import io
-import sqlite3
 import subprocess
 import sys
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from tests.integration.lab_world import HINTS, FakeProbe, Session, drive
 
 from syncforge.application.ports.volumes import DriveType, ProbedVolume
 from syncforge.domain.enums import VolumeEventKind
 from syncforge.domain.volumes import SystemHints
 from syncforge.infrastructure.catalog.database import open_catalog
-from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
-from syncforge.interfaces.cli.lab import FAILED, OK, REFUSED, Lab, run, take_run_lock
+from syncforge.interfaces.cli.lab import FAILED, OK, REFUSED, take_run_lock
 
 pytestmark = pytest.mark.integration
-HINTS = SystemHints("C052-0E64", "FAT32", 4_000_000_000)
-
-
-class FakeProbe:
-    def __init__(self, *volumes: ProbedVolume) -> None:
-        self.volumes = volumes
-
-    def list_volumes(self) -> tuple[ProbedVolume, ...]:
-        return self.volumes
-
-
-def drive(
-    root: Path,
-    *,
-    label: str = "KEY",
-    kind: DriveType = DriveType.REMOVABLE,
-    read_only: bool = False,
-    hints: SystemHints = HINTS,
-) -> ProbedVolume:
-    root.mkdir(exist_ok=True)
-    return ProbedVolume(str(root), label, kind, read_only, hints)
-
-
-class Session:
-    """One lab catalog, driven like the command line."""
-
-    def __init__(self, catalog: sqlite3.Connection, protection_root: Path) -> None:
-        self.catalog = catalog
-        self.protection_root = protection_root
-        self.answer = "YES"
-        self.output = ""
-        self.now = datetime(2026, 12, 8, tzinfo=UTC)
-
-    def __call__(self, *argv: str, probe: FakeProbe) -> int:
-        out = io.StringIO()
-        lab = Lab(
-            probe,
-            self.catalog,
-            out,
-            lambda _: self.answer,
-            lambda: self.now,
-            self.protection_root,
-            self.protection_root.parent / "store",
-        )
-        code = run(lab, list(argv))
-        self.output = out.getvalue()
-        return code
-
-    @property
-    def registry(self) -> SqliteVolumeRegistry:
-        return SqliteVolumeRegistry(self.catalog)
-
-
-@pytest.fixture
-def lab(tmp_path: Path) -> Iterator[Session]:
-    catalog = open_catalog(tmp_path / "lab.sqlite3", application_version="0.3.0")
-    yield Session(catalog, tmp_path / "protection")
-    catalog.close()
 
 
 def test_full_cycle_enrol_delete_restore(lab: Session, tmp_path: Path) -> None:

@@ -64,7 +64,7 @@ from syncforge.application.errors import EntryNotFoundError, SyncForgeError
 from syncforge.application.ports.sync import KeptCopy, SyncPair
 from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
 from syncforge.application.volumes.adoption import adopt_volume
-from syncforge.application.volumes.enrollment import enroll_volume, read_manifest
+from syncforge.application.volumes.enrollment import enroll_volume
 from syncforge.application.volumes.recovery_files import (
     encode_recovery_manifest,
     write_recovery_files,
@@ -96,9 +96,6 @@ from syncforge.domain.schedules import Schedule, format_period, parse_period
 from syncforge.domain.sync import SyncPlan
 from syncforge.domain.volumes import (
     Identification,
-    ManifestCorrupted,
-    ManifestReading,
-    VolumeObservation,
 )
 from syncforge.engines.backup import BackupEngine
 from syncforge.engines.cleanup import CleanupEngine
@@ -107,7 +104,6 @@ from syncforge.engines.mirror import MirrorPlan, plan_mirror
 from syncforge.engines.restore import RestoreEngine, latest_requests, plan_restore
 from syncforge.engines.scanner import Scanner
 from syncforge.engines.two_way import TwoWaySync
-from syncforge.engines.volume_identity import identify_volumes
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
 from syncforge.infrastructure.catalog.integrity import SqliteIntegrityCatalog
@@ -118,6 +114,7 @@ from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
 from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
+from syncforge.infrastructure.platform.common.connected import adapter_for, identify_connected
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
 from syncforge.infrastructure.recovery import tool_source
 
@@ -154,26 +151,8 @@ class Lab:
         print(text, file=self.out)
 
 
-def adapter_for(probed: ProbedVolume) -> LocalVolumeAdapter:
-    # The adapter's own identifier is irrelevant here: only files are read or written.
-    return LocalVolumeAdapter(
-        Path(probed.mount_point), new_volume_id(), label=probed.label or probed.mount_point
-    )
-
-
-def observe(probed: ProbedVolume) -> VolumeObservation:
-    manifest: ManifestReading
-    try:
-        manifest = read_manifest(adapter_for(probed))
-    except SyncForgeError as error:
-        manifest = ManifestCorrupted(f"Could not read the manifest: {error.message}")
-    return VolumeObservation(probed.mount_point, probed.label, probed.hints, manifest)
-
-
 def identify_all(lab: Lab) -> list[tuple[ProbedVolume, Identification]]:
-    volumes = lab.probe.list_volumes()
-    results = identify_volumes([observe(v) for v in volumes], lab.registry.known_volumes())
-    return list(zip(volumes, results, strict=True))
+    return identify_connected(lab.probe, lab.registry.known_volumes())
 
 
 def describe(result: Identification, probed: ProbedVolume) -> str:

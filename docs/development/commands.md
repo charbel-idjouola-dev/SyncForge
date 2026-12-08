@@ -4,7 +4,8 @@
 |---|---|---|
 | Install | `uv sync --locked --all-groups` | No error |
 | Run | `uv run syncforge` | `SyncForge foundations are ready.` |
-| Tests | `uv run pytest` | macOS: `388 passed`; Windows: `388 passed, 1 skipped` (symbolic links) |
+| Desktop application | `uv run syncforge-app` | The SyncForge window opens |
+| Tests | `uv run pytest` | macOS: `426 passed`; Windows: `426 passed, 1 skipped` (symbolic links) |
 | Coverage | `uv run pytest --cov=syncforge --cov-report=term-missing` | Coverage table |
 | Lint | `uv run ruff check .` | `All checks passed!` |
 | Format check | `uv run ruff format --check .` | `... files already formatted` |
@@ -20,6 +21,7 @@ Run the tools through the signed Python interpreter instead:
 | Purpose | Command |
 |---|---|
 | Run | `uv run python -m syncforge.main` |
+| Desktop application | `uv run python -m syncforge.interfaces.desktop.app` |
 | Tests | `uv run python -m pytest` |
 | Lint | `uv run python -m ruff check .` |
 | Types | `uv run python -m pyright` |

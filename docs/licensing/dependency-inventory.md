@@ -12,7 +12,7 @@ distribution. It is not a legal certification.
 | Ruff | Lint and formatting | Development | MIT |
 | Pyright | Static type checking | Development | MIT |
 | pywin32 | Windows APIs (optional extra, not used yet) | Windows runtime | PSF-2.0 |
-| PySide6 | GUI (planned, not installed) | Runtime | LGPL-3.0 / GPL-3.0 (per Qt module) |
+| PySide6-Essentials (with shiboken6) | Desktop interface, Qt Core / Gui / Widgets only | Runtime | LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only (Qt for Python) |
 
 ## Before each binary distribution
 

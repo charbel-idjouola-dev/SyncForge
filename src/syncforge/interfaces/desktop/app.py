@@ -1,0 +1,71 @@
+"""Start the desktop application: ``uv run syncforge-app``.
+
+For now it shows the catalog of the volume lab (``lab-catalog.sqlite3``), read-only.
+"""
+
+import sqlite3
+import sys
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+import syncforge
+from syncforge.application.ports.volumes import ProbedVolume, VolumeProbe
+from syncforge.infrastructure.catalog.database import open_catalog
+from syncforge.infrastructure.overview import load_overview
+from syncforge.interfaces.cli.lab import lab_folder
+from syncforge.interfaces.desktop.settings import load_settings
+from syncforge.interfaces.desktop.window import MainWindow
+
+
+class NoDrives:
+    """Outside Windows no drive is probed (development on macOS)."""
+
+    def list_volumes(self) -> tuple[ProbedVolume, ...]:
+        return ()
+
+
+def default_probe() -> VolumeProbe:
+    if sys.platform != "win32":
+        return NoDrives()
+    from syncforge.infrastructure.platform.windows.probe import WindowsVolumeProbe
+
+    return WindowsVolumeProbe()
+
+
+def build_window(folder: Path, probe: VolumeProbe) -> tuple[MainWindow, sqlite3.Connection]:
+    """The window and the catalog it reads (to close when the application quits)."""
+    catalog = open_catalog(
+        folder / "lab-catalog.sqlite3", application_version=syncforge.__version__
+    )
+
+    def clock() -> datetime:
+        return datetime.now(UTC)
+
+    window = MainWindow(
+        load=lambda: load_overview(catalog, probe, clock()),
+        clock=clock,
+        settings=load_settings(folder),
+        settings_folder=folder,
+    )
+    return window, catalog
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    app = QApplication(list(sys.argv if argv is None else argv))
+    app.setApplicationName("SyncForge")
+    app.setStyle("Fusion")
+    folder = lab_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    window, catalog = build_window(folder, default_probe())
+    try:
+        window.show()
+        return app.exec()
+    finally:
+        catalog.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

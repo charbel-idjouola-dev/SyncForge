@@ -162,3 +162,16 @@ recovery of pairs, `docs/milestones/06c-two-way-coverage.md`.
 
 `tests/contracts/test_filesystem_contract.py` only uses the `VolumeAdapter`
 contract and runs against both the in-memory fake and the local adapter.
+
+## Desktop application (milestone 09 a)
+
+- **Summary** (`application/overview.py`): the home screen's judgements (protected,
+  needs attention, nothing yet; next automatic task; space levels). The interface
+  holds no business rule (D09).
+- **Gathering** (`infrastructure/overview.py`): reads the catalog and the
+  connected drives (`infrastructure/platform/common/connected.py`, shared with the
+  lab). Writes nothing.
+- **Window** (`interfaces/desktop/`): PySide6, menu on the left, pages on the right;
+  light and dark themes with checked contrasts, `auto` following Windows.
+
+See `docs/milestones/09a-desktop-shell.md`.

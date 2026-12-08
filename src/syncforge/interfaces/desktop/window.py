@@ -1,0 +1,123 @@
+"""Main window: menu on the left, pages on the right (D09.7 comes later)."""
+
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QHBoxLayout,
+    QMainWindow,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+import syncforge
+from syncforge.application.overview import Overview
+from syncforge.interfaces.desktop.home import HomePage
+from syncforge.interfaces.desktop.pages import SettingsPage, coming_page
+from syncforge.interfaces.desktop.settings import DisplaySettings, save_settings
+from syncforge.interfaces.desktop.theme import Palette, ThemeChoice, resolve, stylesheet
+from syncforge.interfaces.desktop.widgets import label
+
+PAGES = ("Accueil", "Restaurer", "Conflits", "Supports", "Historique", "Réglages")
+COMING = {
+    "Restaurer": "Retrouver un fichier tel qu'il était, avec un aperçu avant de restaurer.",
+    "Conflits": "Trancher les conflits de la synchronisation dans les deux sens.",
+    "Supports": "Voir chaque clé ou disque : espace, vérifications, nettoyage proposé.",
+    "Historique": "Les versions d'un fichier et tout ce qui a été fait.",
+}
+
+
+def system_is_dark() -> bool | None:
+    scheme = QGuiApplication.styleHints().colorScheme()
+    if scheme is Qt.ColorScheme.Dark:
+        return True
+    if scheme is Qt.ColorScheme.Light:
+        return False
+    return None
+
+
+class MainWindow(QMainWindow):
+    def __init__(
+        self,
+        *,
+        load: Callable[[], Overview],
+        clock: Callable[[], datetime],
+        settings: DisplaySettings,
+        settings_folder: Path,
+    ) -> None:
+        super().__init__()
+        self.setWindowTitle(f"SyncForge {syncforge.__version__}")
+        self.resize(1180, 780)
+        self.settings = settings
+        self._settings_folder = settings_folder
+
+        root = QWidget()
+        row = QHBoxLayout(root)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        sidebar = QWidget()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(220)
+        menu = QVBoxLayout(sidebar)
+        menu.setContentsMargins(14, 22, 14, 22)
+        menu.setSpacing(4)
+        menu.addWidget(label("SyncForge", "brand"))
+        menu.addSpacing(16)
+        self.stack = QStackedWidget()
+        self.home = HomePage(load, clock)
+        self.settings_page = SettingsPage(settings.theme, self.set_theme)
+        self.nav: dict[str, QPushButton] = {}
+        group = QButtonGroup(self)
+        for index, name in enumerate(PAGES):
+            if name == "Accueil":
+                page: QWidget = self.home
+            elif name == "Réglages":
+                page = self.settings_page
+            else:
+                page = coming_page(name, COMING[name])
+            self.stack.addWidget(page)
+            button = QPushButton(name)
+            button.setObjectName("nav")
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _=False, index=index: self.show_page(index))
+            group.addButton(button)
+            self.nav[name] = button
+            if name == "Réglages":
+                menu.addStretch(1)
+            menu.addWidget(button)
+        row.addWidget(sidebar)
+        row.addWidget(self.stack, 1)
+        self.setCentralWidget(root)
+        self.nav["Accueil"].setChecked(True)
+        QGuiApplication.styleHints().colorSchemeChanged.connect(self.apply_theme)
+        self.apply_theme()
+        self.home.refresh()
+        self.stack.setFocus()
+
+    def show_page(self, index: int) -> None:
+        self.stack.setCurrentIndex(index)
+        self.nav[PAGES[index]].setChecked(True)
+        if self.stack.currentWidget() is self.home:
+            self.home.refresh()
+
+    @property
+    def palette_in_use(self) -> Palette:
+        return resolve(self.settings.theme, system_is_dark())
+
+    def apply_theme(self) -> None:
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            app.setStyleSheet(stylesheet(self.palette_in_use))
+
+    def set_theme(self, choice: ThemeChoice) -> None:
+        self.settings = DisplaySettings(theme=choice)
+        save_settings(self._settings_folder, self.settings)
+        self.apply_theme()
