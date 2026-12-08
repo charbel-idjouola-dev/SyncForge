@@ -9,12 +9,19 @@ Usage::
     uv run python -m syncforge.interfaces.cli.lab history E:
     uv run python -m syncforge.interfaces.cli.lab scan E:
     uv run python -m syncforge.interfaces.cli.lab backup C:\\Users\\me\\Documents E:
+    uv run python -m syncforge.interfaces.cli.lab versions Documents report.pdf
+    uv run python -m syncforge.interfaces.cli.lab protect Documents report.pdf 1
+    uv run python -m syncforge.interfaces.cli.lab unprotect Documents report.pdf 1
+    uv run python -m syncforge.interfaces.cli.lab cleanup E: [--as-of 2027-12-31] [--free-mb 100]
 
 ``list``, ``adopt``, ``history`` and ``scan`` never write on a drive. ``enroll`` and ``restore``
 write only in the ``.syncforge`` folder of one removable drive, after a typed
 confirmation. ``backup`` copies a folder of the computer to
 ``SyncForge Backups\\<name>`` on a recognised removable drive (confirmation the
-first time). The lab keeps its own catalog (``lab-catalog.sqlite3``), separate
+first time). ``versions``, ``protect`` and ``unprotect`` only touch the catalog.
+``cleanup`` deletes old versions allowed by the retention rules, after a typed
+confirmation; ``--as-of`` judges the rules at another date, to try them.
+The lab keeps its own catalog (``lab-catalog.sqlite3``), separate
 from the future real catalog.
 """
 
@@ -24,7 +31,7 @@ import sqlite3
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import TextIO
 
@@ -36,7 +43,8 @@ from syncforge.application.volumes.enrollment import enroll_volume, read_manifes
 from syncforge.application.volumes.restoration import restore_identity
 from syncforge.domain.enums import IdentificationVerdict
 from syncforge.domain.identifiers import new_volume_id
-from syncforge.domain.paths import make_relative_path
+from syncforge.domain.paths import RelativePath, make_relative_path
+from syncforge.domain.retention import StoredVersion, judge, plan_cleanup, space_level
 from syncforge.domain.volumes import (
     Identification,
     ManifestCorrupted,
@@ -44,10 +52,12 @@ from syncforge.domain.volumes import (
     VolumeObservation,
 )
 from syncforge.engines.backup import BackupEngine
+from syncforge.engines.cleanup import CleanupEngine
 from syncforge.engines.scanner import Scanner
 from syncforge.engines.volume_identity import identify_volumes
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
+from syncforge.infrastructure.catalog.retention import SqliteRetentionCatalog
 from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
@@ -352,6 +362,8 @@ def command_backup(lab: Lab, source_folder: str, target: str) -> int:
         lab.say(f"Removed {report.leftovers_removed} unfinished temporary file(s) of a past run.")
     if report.note:
         lab.say(report.note)
+        if "Not enough free space" in report.note:
+            lab.say(f"To make room with the retention rules, try: cleanup {probed.mount_point}")
     details = [item for item in report.items if item.status != "unchanged"]
     for item in details[:SCAN_DETAILS_LIMIT]:
         reason = f" - {item.reason}" if item.reason else ""
@@ -359,6 +371,131 @@ def command_backup(lab: Lab, source_folder: str, target: str) -> int:
     if len(details) > SCAN_DETAILS_LIMIT:
         lab.say(f"  ... and {len(details) - SCAN_DETAILS_LIMIT} more.")
     return OK if report.status == "completed" else FAILED
+
+
+def _size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024**2:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / 1024**2:.1f} MB"
+
+
+def _file_versions(
+    lab: Lab, set_name: str, file: str
+) -> tuple[SqliteRetentionCatalog, list[StoredVersion]] | None:
+    catalog = SqliteBackupCatalog(lab.catalog)
+    backup_set = catalog.find_set(set_name)
+    if backup_set is None:
+        names = ", ".join(s.name for s in catalog.list_sets()) or "none"
+        lab.say(f"No backup named {set_name!r} (backups: {names}).")
+        return None
+    path: RelativePath = make_relative_path(file.replace("\\", "/"))
+    tracked = catalog.tracked_files(backup_set.id).get(path)
+    if tracked is None:
+        lab.say(f"{file} is not in the backup {set_name!r}.")
+        return None
+    retention = SqliteRetentionCatalog(lab.catalog)
+    versions = retention.versions_of_file(backup_set.destination_volume_id, tracked.file_id)
+    return retention, versions
+
+
+def command_versions(lab: Lab, set_name: str, file: str) -> int:
+    found = _file_versions(lab, set_name, file)
+    if found is None:
+        return REFUSED
+    _, versions = found
+    verdicts = {j.copy.copy_id: j.verdict for j in judge(versions, now=lab.now())}
+    for number, version in enumerate(versions, start=1):
+        lab.say(
+            f"{number}. {version.backed_up_at:%Y-%m-%d %H:%M:%S} UTC"
+            f"  {_size(version.size_bytes):>9}  {verdicts[version.copy_id]:<9}  {version.path}"
+        )
+    return OK
+
+
+def command_protect(lab: Lab, set_name: str, file: str, number: int, *, protect: bool) -> int:
+    found = _file_versions(lab, set_name, file)
+    if found is None:
+        return REFUSED
+    retention, versions = found
+    if not 1 <= number <= len(versions):
+        lab.say(f"Choose a number between 1 and {len(versions)} (see the versions command).")
+        return REFUSED
+    version = versions[number - 1]
+    if protect:
+        changed = retention.protect(version.version_id, at=lab.now(), note=None)
+        lab.say(
+            f"Version {number} protected."
+            if changed
+            else f"Version {number} was already protected."
+        )
+    else:
+        changed = retention.unprotect(version.version_id)
+        lab.say(
+            f"Version {number} is no longer protected."
+            if changed
+            else f"Version {number} was not protected."
+        )
+    return OK
+
+
+def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | None) -> int:
+    found = find(lab, target)
+    if found is None:
+        return REFUSED
+    probed, result = found
+    if not _writable_removable(lab, probed):
+        return REFUSED
+    if not result.writes_allowed or result.volume_id is None:
+        lab.say(f"Clean-up refused: the drive is not recognised (verdict {result.verdict}).")
+        return REFUSED
+    adapter = adapter_for(probed)
+    capacity = probed.hints.capacity_bytes
+    if capacity:
+        used = capacity - adapter.free_bytes
+        lab.say(
+            f"Drive {probed.mount_point}: {_size(adapter.free_bytes)} free of {_size(capacity)}"
+            f" ({used * 100 // capacity} % used, level {space_level(used, capacity)})."
+        )
+    now = lab.now()
+    if as_of is not None:
+        now = datetime.combine(date.fromisoformat(as_of), time(12), tzinfo=UTC)
+        lab.say(f"Rules judged as if today were {as_of} (lab simulation).")
+    retention = SqliteRetentionCatalog(lab.catalog)
+    target_bytes = None if free_mb is None else free_mb * 1024**2
+    plan = plan_cleanup(
+        retention.stored_versions(result.volume_id), now=now, target_bytes=target_bytes
+    )
+    if not plan.copies:
+        lab.say("Nothing to delete: the rules keep every remaining version.")
+        return OK if plan.enough else FAILED
+    lab.say(f"Old versions the rules allow to delete ({len(plan.copies)}, oldest first):")
+    for copy in plan.copies[:SCAN_DETAILS_LIMIT]:
+        lab.say(
+            f"  {copy.backed_up_at:%Y-%m-%d %H:%M} UTC  {_size(copy.size_bytes):>9}  {copy.path}"
+        )
+    if len(plan.copies) > SCAN_DETAILS_LIMIT:
+        lab.say(f"  ... and {len(plan.copies) - SCAN_DETAILS_LIMIT} more.")
+    if not plan.enough:
+        lab.say(
+            f"Warning: this frees {_size(plan.freed_bytes)}, less than the "
+            f"{_size(target_bytes or 0)} asked. The rest is kept by the rules."
+        )
+    if not _confirmed(
+        lab,
+        f"Delete these {len(plan.copies)} old version(s) ({_size(plan.freed_bytes)})?\n"
+        "Current versions and protected versions are never deleted.",
+    ):
+        return FAILED
+    engine = CleanupEngine(retention, clock=lab.now)
+    report = engine.execute(plan, result.volume_id, adapter, result, now=now)
+    lab.say(f"Deleted {len(report.deleted)} old version(s), {_size(report.freed_bytes)} freed.")
+    for copy, reason in report.skipped:
+        lab.say(f"  kept     {copy.path} - {reason}")
+    for copy, reason in report.unrecorded:
+        lab.say(f"  deleted but not recorded  {copy.path} - {reason}")
+    return OK if not report.skipped and not report.unrecorded else FAILED
 
 
 def default_probe() -> VolumeProbe:
@@ -384,6 +521,18 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
     backup = commands.add_parser("backup", help="back up a folder to a recognised drive")
     backup.add_argument("source", help="folder of this computer")
     backup.add_argument("drive", help="for example E:")
+    versions = commands.add_parser("versions", help="list the versions of a backed-up file")
+    versions.add_argument("backup", help="backup name, for example Documents")
+    versions.add_argument("file", help="file inside the backup, for example Docs\\report.pdf")
+    for name, text in (("protect", "protect a version"), ("unprotect", "remove a protection")):
+        command = commands.add_parser(name, help=text)
+        command.add_argument("backup")
+        command.add_argument("file")
+        command.add_argument("number", type=int, help="number shown by the versions command")
+    cleanup = commands.add_parser("cleanup", help="delete old versions allowed by the rules")
+    cleanup.add_argument("drive", help="for example E:")
+    cleanup.add_argument("--as-of", help="judge the rules at this date (YYYY-MM-DD), to try them")
+    cleanup.add_argument("--free-mb", type=int, help="stop once this much space is freed")
     args = parser.parse_args(argv)
     match args.command:
         case "list":
@@ -398,8 +547,16 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
             return command_history(lab, args.drive)
         case "scan":
             return command_scan(lab, args.drive)
-        case _:
+        case "backup":
             return command_backup(lab, args.source, args.drive)
+        case "versions":
+            return command_versions(lab, args.backup, args.file)
+        case "protect" | "unprotect":
+            return command_protect(
+                lab, args.backup, args.file, args.number, protect=args.command == "protect"
+            )
+        case _:
+            return command_cleanup(lab, args.drive, args.as_of, args.free_mb)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

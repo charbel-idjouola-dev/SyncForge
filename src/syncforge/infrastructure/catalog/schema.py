@@ -158,5 +158,30 @@ CREATE TABLE operation_items (
 CREATE INDEX operation_items_by_operation ON operation_items (operation_id, status);
 """
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2)
+SCHEMA_V3 = """
+CREATE TABLE protected_versions (
+    version_id TEXT PRIMARY KEY REFERENCES file_versions (id),
+    protected_at INTEGER NOT NULL,
+    note TEXT
+) STRICT;
+
+CREATE TABLE copy_deletions (
+    id INTEGER PRIMARY KEY,
+    volume_id TEXT NOT NULL REFERENCES volumes (id),
+    version_id TEXT NOT NULL REFERENCES file_versions (id),
+    path TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+    sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+    deleted_at INTEGER NOT NULL,
+    reason TEXT NOT NULL CHECK (reason <> '')
+) STRICT;
+
+CREATE TRIGGER copy_deletions_no_update BEFORE UPDATE ON copy_deletions
+BEGIN SELECT RAISE(ABORT, 'copy_deletions is append-only'); END;
+
+CREATE TRIGGER copy_deletions_no_delete BEFORE DELETE ON copy_deletions
+BEGIN SELECT RAISE(ABORT, 'copy_deletions is append-only'); END;
+"""
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3)
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)

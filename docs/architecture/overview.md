@@ -93,6 +93,17 @@ See `docs/milestones/03-catalog.md` for the schema and the lab report.
 
 See `docs/milestones/04-backup.md` for the protocol and the lab report.
 
+## Retention and clean-up (milestone 05)
+
+- **Rules** (`domain/retention.py`, pure): current and protected versions always
+  kept; everything for 7 days, the last of each day up to 30 days, the last of
+  each week up to 12 months; anything older is prunable.
+- **Clean-up** (`engines/cleanup.py`): deletes only a plan a person confirmed, and
+  checks again at the moment of deleting (rules, versions folder, size and
+  SHA-256). Deletions go to an append-only log (schema v3).
+
+See `docs/milestones/05-retention.md`.
+
 ## Contract tests
 
 `tests/contracts/test_filesystem_contract.py` only uses the `VolumeAdapter`
