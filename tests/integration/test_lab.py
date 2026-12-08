@@ -263,7 +263,7 @@ def test_versions_protect_and_cleanup(lab: Session, tmp_path: Path) -> None:
     assert "protected" in lab.output.splitlines()[0]
 
     assert lab("cleanup", key.mount_point, probe=probe) == OK
-    assert "Nothing can be deleted" in lab.output
+    assert "Nothing to delete" in lab.output
     lab.answer = "no"
     assert lab("cleanup", key.mount_point, "--as-of", "2026-12-20", probe=probe) == FAILED
     assert "as if today were 2026-12-20" in lab.output

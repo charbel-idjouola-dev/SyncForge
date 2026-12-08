@@ -468,7 +468,7 @@ def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | Non
         retention.stored_versions(result.volume_id), now=now, target_bytes=target_bytes
     )
     if not plan.copies:
-        lab.say("Nothing can be deleted: every old version is still kept by the rules.")
+        lab.say("Nothing to delete: the rules keep every remaining version.")
         return OK if plan.enough else FAILED
     lab.say(f"Old versions the rules allow to delete ({len(plan.copies)}, oldest first):")
     for copy in plan.copies[:SCAN_DETAILS_LIMIT]:
