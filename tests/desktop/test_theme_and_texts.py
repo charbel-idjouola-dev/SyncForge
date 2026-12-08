@@ -1,0 +1,107 @@
+"""Day and night themes, saved display settings, French wording."""
+
+from dataclasses import fields
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from syncforge.application.overview import AttentionItem, AttentionKind
+from syncforge.interfaces.desktop import texts
+from syncforge.interfaces.desktop.settings import (
+    SETTINGS_FILE,
+    DisplaySettings,
+    load_settings,
+    save_settings,
+)
+from syncforge.interfaces.desktop.theme import (
+    DARK,
+    LIGHT,
+    Palette,
+    ThemeChoice,
+    contrast,
+    resolve,
+    stylesheet,
+)
+
+pytestmark = pytest.mark.desktop
+FOREGROUNDS = ("text", "muted", "accent", "good", "warning")
+BACKGROUNDS = ("background", "sidebar", "card")
+
+
+@pytest.mark.parametrize("palette", [LIGHT, DARK], ids=["light", "dark"])
+def test_every_text_colour_is_readable(palette: Palette) -> None:
+    """WCAG AA: 4.5:1 for normal text (D09.9), in both themes."""
+    for foreground in FOREGROUNDS:
+        for background in BACKGROUNDS:
+            ratio = contrast(getattr(palette, foreground), getattr(palette, background))
+            assert ratio >= 4.5, f"{palette.name}: {foreground} on {background} = {ratio:.2f}"
+    assert contrast(palette.on_accent, palette.accent_button) >= 4.5
+    assert contrast(palette.warning, palette.warning_background) >= 4.5
+    assert contrast(palette.text, palette.warning_background) >= 4.5
+
+
+def test_contrast_reference_values() -> None:
+    assert contrast("#000000", "#FFFFFF") == pytest.approx(21)
+    assert contrast("#777777", "#777777") == pytest.approx(1)
+
+
+def test_the_two_themes_really_differ() -> None:
+    for field in fields(Palette):
+        if field.name not in {"name", "on_accent"}:
+            assert getattr(LIGHT, field.name) != getattr(DARK, field.name), field.name
+    assert stylesheet(LIGHT) != stylesheet(DARK)
+
+
+@pytest.mark.parametrize(
+    ("choice", "system", "expected"),
+    [
+        (ThemeChoice.AUTO, True, DARK),
+        (ThemeChoice.AUTO, False, LIGHT),
+        (ThemeChoice.AUTO, None, LIGHT),
+        (ThemeChoice.LIGHT, True, LIGHT),
+        (ThemeChoice.DARK, False, DARK),
+    ],
+)
+def test_choice_and_windows_setting(
+    choice: ThemeChoice, system: bool | None, expected: Palette
+) -> None:
+    assert resolve(choice, system) is expected
+
+
+def test_settings_are_kept(tmp_path: Path) -> None:
+    assert load_settings(tmp_path) == DisplaySettings(ThemeChoice.AUTO)
+    save_settings(tmp_path, DisplaySettings(ThemeChoice.DARK))
+    assert load_settings(tmp_path).theme is ThemeChoice.DARK
+    assert [p.name for p in tmp_path.iterdir()] == [SETTINGS_FILE]
+
+
+@pytest.mark.parametrize("content", ["{", '{"theme": "pink"}', "[]", ""])
+def test_damaged_settings_fall_back_to_automatic(tmp_path: Path, content: str) -> None:
+    (tmp_path / SETTINGS_FILE).write_text(content, encoding="utf-8")
+    assert load_settings(tmp_path) == DisplaySettings()
+
+
+def test_moments_and_periods() -> None:
+    now = datetime.now(UTC)
+    assert texts.moment(now, now).startswith("aujourd'hui à ")
+    assert texts.moment(now - timedelta(days=1), now).startswith("hier à ")
+    assert texts.moment(now + timedelta(days=1), now).startswith("demain à ")
+    old = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+    assert texts.moment(old, old + timedelta(days=10)).startswith("5 déc. 2026 à ")
+    assert texts.period(timedelta(hours=1)) == "toutes les heures"
+    assert texts.period(timedelta(hours=6)) == "toutes les 6 heures"
+    assert texts.period(timedelta(days=1)) == "chaque jour"
+    assert texts.period(timedelta(days=7)) == "chaque semaine"
+    assert texts.period(timedelta(days=3)) == "tous les 3 jours"
+
+
+def test_sizes_and_plurals() -> None:
+    assert texts.size(12) == "12 octets"
+    assert texts.size(1536) == "1,5 Ko"
+    assert texts.size(4 * 1024**3) == "4,0 Go"
+    assert texts.plural(1, "conflit") == "1 conflit"
+    assert texts.plural(2, "conflit") == "2 conflits"
+    assert texts.attention(AttentionItem(AttentionKind.DAMAGED_COPIES, "KEY")) == (
+        "1 copie abîmée ou manquante sur « KEY »"
+    )

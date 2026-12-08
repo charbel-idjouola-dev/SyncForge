@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "syncforge"
-version = "0.9.1"
+version = "0.10.0"
 description = "Local data protection and synchronization software."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -15,6 +15,8 @@ keywords = ["backup", "synchronization", "data-protection", "local-first"]
 classifiers = [
     "Development Status :: 1 - Planning",
     "Environment :: Console",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: X11 Applications :: Qt",
     "Intended Audience :: End Users/Desktop",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
@@ -22,13 +24,17 @@ classifiers = [
     "Topic :: System :: Archiving :: Backup",
     "Topic :: System :: Filesystems",
 ]
-dependencies = []
+dependencies = [
+    # Desktop interface (D10.3), LGPLv3: Qt libraries stay replaceable.
+    "PySide6-Essentials>=6.10,<7",
+]
 
 [project.optional-dependencies]
 windows = ["pywin32>=306; sys_platform == 'win32'"]
 
 [project.scripts]
 syncforge = "syncforge.main:main"
+syncforge-app = "syncforge.interfaces.desktop.app:main"
 
 [dependency-groups]
 dev = [
@@ -44,6 +50,7 @@ packages = ["src/syncforge"]
 [tool.pytest.ini_options]
 minversion = "8.3"
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 markers = [
     "unit: unit tests",
@@ -51,6 +58,7 @@ markers = [
     "system: system tests",
     "windows: Windows-specific tests",
     "macos: macOS-specific tests",
+    "desktop: desktop interface tests (Qt, offscreen)",
 ]
 
 [tool.coverage.run]
