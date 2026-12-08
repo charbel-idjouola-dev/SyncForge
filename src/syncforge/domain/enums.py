@@ -170,6 +170,8 @@ class ScheduleKind(StrEnum):
     """Run a backup set (versioned backup or mirror)."""
     VERIFY = "verify"
     """Read back every copy of a volume and check its SHA-256 (D04.2)."""
+    SYNC = "sync"
+    """Synchronise a computer folder and a drive in both directions (D02-d)."""
 
 
 class CopyCheck(StrEnum):
@@ -178,3 +180,29 @@ class CopyCheck(StrEnum):
     VERIFIED = "verified"
     DAMAGED = "damaged"
     MISSING = "missing"
+
+
+class SyncAction(StrEnum):
+    """What a two-way synchronisation does with one path (D02.4, D02-c, D02-d)."""
+
+    NONE = "none"
+    TO_KEY = "to_key"
+    """New or modified on the computer: copied to the drive (old copy kept aside)."""
+    TO_PC = "to_pc"
+    """New or modified on the drive: copied to the computer (old file protected first)."""
+    DELETE_ON_KEY = "delete_on_key"
+    """Deleted on the computer: proposed; the drive copy goes to SyncForge Trash."""
+    DELETE_ON_PC = "delete_on_pc"
+    """Deleted on the drive: proposed; the computer file goes to Sync trash."""
+    CONVERGED = "converged"
+    """Same content on both sides: only the reference state is updated."""
+    FORGET = "forget"
+    """Deleted on both sides: the path is no longer followed."""
+    CONFLICT = "conflict"
+    """Changed differently on both sides: suspended until a person decides."""
+
+
+class ConflictChoice(StrEnum):
+    PC = "pc"
+    KEY = "key"
+    BOTH = "both"
