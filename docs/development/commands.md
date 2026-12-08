@@ -4,7 +4,7 @@
 |---|---|---|
 | Install | `uv sync --locked --all-groups` | No error |
 | Run | `uv run syncforge` | `SyncForge foundations are ready.` |
-| Tests | `uv run pytest` | macOS: `254 passed`; Windows: `254 passed, 1 skipped` (symbolic links) |
+| Tests | `uv run pytest` | macOS: `280 passed`; Windows: `280 passed, 1 skipped` (symbolic links) |
 | Coverage | `uv run pytest --cov=syncforge --cov-report=term-missing` | Coverage table |
 | Lint | `uv run ruff check .` | `All checks passed!` |
 | Format check | `uv run ruff format --check .` | `... files already formatted` |
@@ -38,3 +38,6 @@ Released builds of SyncForge must be code-signed for the same reason.
 | History of a key | `uv run python -m syncforge.interfaces.cli.lab history E:` |
 | Scan a key | `uv run python -m syncforge.interfaces.cli.lab scan E:` |
 | Back up a folder to a key | `uv run python -m syncforge.interfaces.cli.lab backup C:\path\to\folder E:` |
+| List the versions of a file | `uv run python -m syncforge.interfaces.cli.lab versions Documents report.pdf` |
+| Protect / unprotect a version | `uv run python -m syncforge.interfaces.cli.lab protect Documents report.pdf 1` |
+| Clean old versions of a key | `uv run python -m syncforge.interfaces.cli.lab cleanup E:` |

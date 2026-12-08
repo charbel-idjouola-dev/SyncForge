@@ -72,3 +72,22 @@ rules as if today were that date, to try them without waiting months.
 Settings per volume in an interface (milestone 09), automatic clean-up (off by
 default, D03-b: never without a person in V1), estimation of the remaining
 autonomy and quotas per policy (V1.x, D03.7 and D03.8 light).
+
+## Lab report (2026-12-08)
+
+Windows 11, the backup `TestSauvegarde` of milestone 04 on the USB key `D:`
+(FAT32). The lab catalog was upgraded from schema v2 to v3 on the way.
+
+| Step | Observed |
+|---|---|
+| Third version of `rapport.txt` backed up | copied 1; `Photos/plage.txt` (deleted from the source) still kept |
+| `versions` | 3 versions: 1 and 2 `recent`, 3 `current` |
+| `cleanup D:` today | drive space shown (0 % used, level normal); nothing to delete |
+| `protect … 1` | version 1 `protected` |
+| `cleanup D: --as-of 2028-06-01`, `YES` | only version 2 proposed and deleted (11 B); version 1 (protected), the current copy and `plage.txt` stay |
+| `unprotect … 1`, then the same clean-up, `YES` | version 1 proposed and deleted |
+| Same clean-up again | nothing to delete |
+| `versions` | one line: the current version |
+
+The refusal path (an answer other than `YES` changes nothing) was not typed in
+this lab; it is covered by the automated lab tests.
