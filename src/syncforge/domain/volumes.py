@@ -18,6 +18,9 @@ from syncforge.domain.enums import (
 from syncforge.domain.errors import InvalidEntityStateError
 from syncforge.domain.identifiers import VolumeId
 
+FAT32_MAX_FILE_BYTES = 4 * 1024**3 - 1
+"""Largest file a FAT32 volume can hold."""
+
 
 @dataclass(frozen=True, slots=True)
 class SystemHints:

@@ -68,3 +68,12 @@ def test_loading_writes_nothing_on_the_drive(lab: Session, tmp_path: Path) -> No
     load_overview(lab.catalog, probe, lab.now)
     after = sorted((p, p.stat().st_mtime_ns) for p in (tmp_path / "D").rglob("*"))
     assert before == after
+
+
+def test_an_uncertain_drive_is_connected_but_not_recognised(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    assert lab("enroll", key.mount_point, probe=FakeProbe(key)) == OK
+    (tmp_path / "D" / ".syncforge" / "volume.json").unlink()
+    (status,) = load_overview(lab.catalog, FakeProbe(key), lab.now).drives
+    assert status.facts.mount_point == key.mount_point
+    assert not status.facts.recognised

@@ -175,3 +175,14 @@ contract and runs against both the in-memory fake and the local adapter.
   light and dark themes with checked contrasts, `auto` following Windows.
 
 See `docs/milestones/09a-desktop-shell.md`.
+
+## Supports page (milestone 09 b)
+
+- **Drive detail** (`application/drives.py`): connection (recognised, uncertain,
+  away), space, contents per followed folder, old versions, what a clean-up would
+  free under the retention rules, FAT32 file size limit.
+- **Gathering** (`infrastructure/drives.py`): catalog, last check, retention copies
+  of backups and two-way pairs; `connected_drives` is shared with the home page.
+- **Page** (`interfaces/desktop/drives_page.py`): one card per drive, read-only.
+
+See `docs/milestones/09b-drives-page.md`.

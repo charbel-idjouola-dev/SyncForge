@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication
 import syncforge
 from syncforge.application.ports.volumes import ProbedVolume, VolumeProbe
 from syncforge.infrastructure.catalog.database import open_catalog
+from syncforge.infrastructure.drives import load_drives
 from syncforge.infrastructure.overview import load_overview
 from syncforge.interfaces.cli.lab import lab_folder
 from syncforge.interfaces.desktop.settings import load_settings
@@ -46,6 +47,7 @@ def build_window(folder: Path, probe: VolumeProbe) -> tuple[MainWindow, sqlite3.
 
     window = MainWindow(
         load=lambda: load_overview(catalog, probe, clock()),
+        load_drives=lambda: load_drives(catalog, probe, clock()),
         clock=clock,
         settings=load_settings(folder),
         settings_folder=folder,

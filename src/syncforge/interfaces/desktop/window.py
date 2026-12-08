@@ -18,7 +18,9 @@ from PySide6.QtWidgets import (
 )
 
 import syncforge
+from syncforge.application.drives import DrivesView
 from syncforge.application.overview import Overview
+from syncforge.interfaces.desktop.drives_page import DrivesPage
 from syncforge.interfaces.desktop.home import HomePage
 from syncforge.interfaces.desktop.pages import SettingsPage, coming_page
 from syncforge.interfaces.desktop.settings import DisplaySettings, save_settings
@@ -29,7 +31,6 @@ PAGES = ("Accueil", "Restaurer", "Conflits", "Supports", "Historique", "Réglage
 COMING = {
     "Restaurer": "Retrouver un fichier tel qu'il était, avec un aperçu avant de restaurer.",
     "Conflits": "Trancher les conflits de la synchronisation dans les deux sens.",
-    "Supports": "Voir chaque clé ou disque : espace, vérifications, nettoyage proposé.",
     "Historique": "Les versions d'un fichier et tout ce qui a été fait.",
 }
 
@@ -48,6 +49,7 @@ class MainWindow(QMainWindow):
         self,
         *,
         load: Callable[[], Overview],
+        load_drives: Callable[[], DrivesView],
         clock: Callable[[], datetime],
         settings: DisplaySettings,
         settings_folder: Path,
@@ -72,6 +74,7 @@ class MainWindow(QMainWindow):
         menu.addSpacing(16)
         self.stack = QStackedWidget()
         self.home = HomePage(load, clock)
+        self.drives = DrivesPage(load_drives, clock)
         self.settings_page = SettingsPage(settings.theme, self.set_theme)
         self.nav: dict[str, QPushButton] = {}
         group = QButtonGroup(self)
@@ -80,6 +83,8 @@ class MainWindow(QMainWindow):
                 page: QWidget = self.home
             elif name == "Réglages":
                 page = self.settings_page
+            elif name == "Supports":
+                page = self.drives
             else:
                 page = coming_page(name, COMING[name])
             self.stack.addWidget(page)
@@ -105,8 +110,11 @@ class MainWindow(QMainWindow):
     def show_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
         self.nav[PAGES[index]].setChecked(True)
-        if self.stack.currentWidget() is self.home:
+        current = self.stack.currentWidget()
+        if current is self.home:
             self.home.refresh()
+        elif current is self.drives:
+            self.drives.refresh()
 
     @property
     def palette_in_use(self) -> Palette:

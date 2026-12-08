@@ -37,13 +37,12 @@ from syncforge.domain.entities import FileEntry
 from syncforge.domain.enums import BackupItemStatus, FileKind, OperationStatus, SetPolicy
 from syncforge.domain.identifiers import OperationId, new_file_id, new_file_version_id
 from syncforge.domain.paths import ROOT, RelativePath, make_relative_path, parent_of
-from syncforge.domain.volumes import Identification
+from syncforge.domain.volumes import FAT32_MAX_FILE_BYTES, Identification
 
 BLOCK_SIZE = 1024 * 1024
 PART_SUFFIX = ".syncforge-part"
 VERSIONS_FOLDER = "SyncForge Versions"
 TRASH_FOLDER = "SyncForge Trash"
-FAT32_MAX_FILE_BYTES = 4 * 1024**3 - 1
 FREE_SPACE_RESERVE_BYTES = 64 * 1024**2
 S = BackupItemStatus
 
