@@ -146,6 +146,17 @@ See `docs/milestones/07b-recovery.md`.
 
 See `docs/milestones/08-automation.md`.
 
+## Two-way synchronisation (milestone 06 b)
+
+- **Decisions** (`domain/sync.py`): content of both sides against the base of
+  the last run; never dates.
+- **Engine** (`engines/two_way.py`): verified copies both ways, old files kept
+  (drive: SyncForge Versions; computer: Sync versions), deletions to a trash only
+  when asked, conflicts suspended and resolved by a person.
+- **Catalog** (`infrastructure/catalog/sync.py`): pairs, bases, conflicts.
+
+See `docs/milestones/06b-two-way.md`.
+
 ## Contract tests
 
 `tests/contracts/test_filesystem_contract.py` only uses the `VolumeAdapter`

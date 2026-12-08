@@ -58,6 +58,7 @@ class Session:
             lambda _: self.answer,
             lambda: self.now,
             self.protection_root,
+            self.protection_root.parent / "store",
         )
         code = run(lab, list(argv))
         self.output = out.getvalue()
@@ -516,3 +517,73 @@ def test_run_lock(tmp_path: Path) -> None:
     assert first is not None
     assert take_run_lock(tmp_path, now) is None
     assert take_run_lock(tmp_path, now + timedelta(days=30)) is not None
+
+
+def test_two_way_sync_from_the_lab(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    work = tmp_path / "Work"
+    work.mkdir()
+    (work / "a.txt").write_bytes(b"alpha")
+    (work / "b.txt").write_bytes(b"beta")
+    synced = tmp_path / "D" / "SyncForge Sync" / "Work"
+
+    lab.answer = "no"
+    assert lab("sync", str(work), key.mount_point, probe=probe) == FAILED
+    assert not synced.exists()
+    lab.answer = "YES"
+    assert lab("sync", str(work), key.mount_point, probe=probe) == OK
+    assert "Plan: 2 to the drive, 0 to the computer" in lab.output
+    assert (synced / "a.txt").read_bytes() == b"alpha"
+
+    # changed on the drive (another computer), deleted on this computer
+    (synced / "a.txt").write_bytes(b"alpha from elsewhere")
+    (work / "b.txt").unlink()
+    lab.answer = "no"
+    assert lab("sync", str(work), key.mount_point, probe=probe) == OK
+    assert (work / "a.txt").read_bytes() == b"alpha from elsewhere"
+    assert "deleted on the computer: b.txt" in lab.output
+    assert (synced / "b.txt").exists()
+    saved = list((tmp_path / "store" / "Sync versions" / "Work sync").iterdir())
+    assert [f.read_bytes() for f in saved] == [b"alpha"]
+    lab.answer = "YES"
+    assert lab("sync", str(work), key.mount_point, probe=probe) == OK
+    assert not (synced / "b.txt").exists()
+    assert len(list((synced / "SyncForge Trash").iterdir())) == 1
+
+    # a conflict, listed then resolved by keeping both
+    (work / "a.txt").write_bytes(b"computer")
+    (synced / "a.txt").write_bytes(b"drive!")
+    assert lab("sync", str(work), key.mount_point, probe=probe) == OK
+    assert "1 conflict(s) waiting" in lab.output
+    assert lab("conflicts", "Work sync", probe=probe) == OK
+    assert "a.txt" in lab.output
+    assert "1 conflict(s)." in lab.output
+    assert lab("resolve", "Work sync", "a.txt", "--keep", "both", probe=probe) == OK
+    assert "a (key 2026-12-08).txt" in lab.output
+    assert (work / "a (key 2026-12-08).txt").read_bytes() == b"drive!"
+    assert (synced / "a.txt").read_bytes() == b"computer"
+    assert lab("resolve", "Work sync", "a.txt", "--keep", "pc", probe=probe) == REFUSED
+
+
+def test_automatic_sync_never_deletes(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    work = tmp_path / "Work"
+    work.mkdir()
+    (work / "a.txt").write_bytes(b"alpha")
+    (work / "b.txt").write_bytes(b"beta")
+    lab("sync", str(work), key.mount_point, probe=probe)
+    assert lab("schedule-backup", "Work sync", "--every", "6h", probe=probe) == OK
+    assert "synchronisation 'Work sync' every 6h" in lab.output
+    synced = tmp_path / "D" / "SyncForge Sync" / "Work"
+    (work / "b.txt").unlink()
+    (synced / "c.txt").write_bytes(b"gamma")
+    lab.answer = "YES"  # never read by an automatic run
+    lab.now += timedelta(hours=7)
+    assert lab("run-due", probe=probe) == OK
+    assert "1 deletion(s) to confirm" in lab.output
+    assert (synced / "b.txt").exists()
+    assert (work / "c.txt").read_bytes() == b"gamma"

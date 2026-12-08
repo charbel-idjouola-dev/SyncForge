@@ -271,6 +271,69 @@ CREATE TABLE verifications (
 ) STRICT;
 """
 
+SCHEMA_V7 = """
+CREATE TABLE sync_pairs (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    name TEXT NOT NULL UNIQUE CHECK (name <> ''),
+    pc_root TEXT NOT NULL CHECK (pc_root <> ''),
+    volume_id TEXT NOT NULL REFERENCES volumes (id),
+    key_root TEXT NOT NULL CHECK (key_root <> ''),
+    created_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE sync_base (
+    pair_id TEXT NOT NULL REFERENCES sync_pairs (id),
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+    pc_size_bytes INTEGER NOT NULL CHECK (pc_size_bytes >= 0),
+    pc_modified_time_ns INTEGER,
+    key_size_bytes INTEGER NOT NULL CHECK (key_size_bytes >= 0),
+    key_modified_time_ns INTEGER,
+    synced_at INTEGER NOT NULL,
+    PRIMARY KEY (pair_id, path)
+) STRICT;
+
+CREATE TABLE sync_conflicts (
+    id INTEGER PRIMARY KEY,
+    pair_id TEXT NOT NULL REFERENCES sync_pairs (id),
+    path TEXT NOT NULL,
+    pc_sha256 TEXT NOT NULL,
+    key_sha256 TEXT NOT NULL,
+    detected_at INTEGER NOT NULL,
+    resolution TEXT CHECK (resolution IN ('pc', 'key', 'both', 'superseded')),
+    resolved_at INTEGER,
+    CHECK ((resolution IS NULL) = (resolved_at IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX sync_conflicts_open ON sync_conflicts (pair_id, path)
+    WHERE resolution IS NULL;
+
+PRAGMA defer_foreign_keys = ON;
+
+CREATE TABLE schedules_v7 (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('backup', 'verify', 'sync')),
+    set_id TEXT REFERENCES backup_sets (id),
+    pair_id TEXT REFERENCES sync_pairs (id),
+    volume_id TEXT NOT NULL REFERENCES volumes (id),
+    period_seconds INTEGER NOT NULL CHECK (period_seconds >= 3600),
+    created_at INTEGER NOT NULL,
+    last_run_at INTEGER,
+    last_status TEXT,
+    CHECK ((kind = 'backup') = (set_id IS NOT NULL)),
+    CHECK ((kind = 'sync') = (pair_id IS NOT NULL))
+) STRICT;
+
+INSERT INTO schedules_v7
+    (id, kind, set_id, pair_id, volume_id, period_seconds, created_at, last_run_at, last_status)
+SELECT id, kind, set_id, NULL, volume_id, period_seconds, created_at, last_run_at, last_status
+FROM schedules;
+
+DROP TABLE schedules;
+
+ALTER TABLE schedules_v7 RENAME TO schedules;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V1,
     SCHEMA_V2,
@@ -278,5 +341,6 @@ MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V4,
     SCHEMA_V5,
     SCHEMA_V6,
+    SCHEMA_V7,
 )
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)

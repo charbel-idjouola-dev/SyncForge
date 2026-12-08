@@ -26,6 +26,7 @@ ScanId = NewType("ScanId", UUID)
 """Identity of one scan of a folder on a volume."""
 
 BackupSetId = NewType("BackupSetId", UUID)
+SyncPairId = NewType("SyncPairId", UUID)
 """Identity of a backup set (one source folder to one destination folder)."""
 
 OperationId = NewType("OperationId", UUID)
@@ -62,3 +63,7 @@ def new_scan_id() -> ScanId:
 
 def new_backup_set_id() -> BackupSetId:
     return BackupSetId(uuid4())
+
+
+def new_sync_pair_id() -> SyncPairId:
+    return SyncPairId(uuid4())

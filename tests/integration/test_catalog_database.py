@@ -281,3 +281,24 @@ def test_upgrade_to_version_4_keeps_operation_items(
     )
     assert upgraded.execute("PRAGMA foreign_key_check").fetchall() == []
     upgraded.close()
+
+
+def test_v7_keeps_the_automatic_tasks_of_v6(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(database, "MIGRATIONS", database.MIGRATIONS[:6])
+    monkeypatch.setattr(database, "LATEST_SCHEMA_VERSION", 6)
+    connection = open_at(path)
+    add_volume(connection)
+    connection.execute(
+        "INSERT INTO schedules (kind, volume_id, period_seconds, created_at, last_run_at,"
+        " last_status) VALUES ('verify', ?, 604800, 1, 2, 'completed')",
+        (VOLUME_ID,),
+    )
+    connection.close()
+    monkeypatch.undo()
+    migrated = open_at(path)
+    assert schema_version(migrated) == 7
+    assert migrated.execute(
+        "SELECT kind, pair_id, period_seconds, last_status FROM schedules"
+    ).fetchall() == [("verify", None, 604800, "completed")]
+    assert migrated.execute("PRAGMA foreign_key_check").fetchall() == []
+    migrated.close()

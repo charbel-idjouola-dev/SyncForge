@@ -22,6 +22,9 @@ Usage::
     uv run python -m syncforge.interfaces.cli.lab schedules
     uv run python -m syncforge.interfaces.cli.lab unschedule 2
     uv run python -m syncforge.interfaces.cli.lab run-due
+    uv run python -m syncforge.interfaces.cli.lab sync C:\\Users\\me\\Work E:
+    uv run python -m syncforge.interfaces.cli.lab conflicts "Work sync"
+    uv run python -m syncforge.interfaces.cli.lab resolve "Work sync" notes.txt --keep both
 
 ``list``, ``adopt``, ``history`` and ``scan`` never write on a drive. ``enroll`` and ``restore``
 write only in the ``.syncforge`` folder of one removable drive, after a typed
@@ -38,6 +41,8 @@ confirmation; ``--as-of`` judges the rules at another date, to try them.
 (never deletes). ``run-due`` runs the automatic tasks that are due, asks nothing,
 appends to ``automatic-runs.log`` and never sends mirror deletions to the trash;
 the Windows Task Scheduler calls it (see docs/milestones/08-automation.md).
+``sync`` makes a folder and ``SyncForge Sync\\<name>`` on a drive follow each other
+both ways; deletions are applied only after YES, conflicts wait for ``resolve``.
 The lab keeps its own catalog (``lab-catalog.sqlite3``), separate
 from the future real catalog.
 """
@@ -56,6 +61,7 @@ from typing import Protocol, TextIO
 
 import syncforge
 from syncforge.application.errors import EntryNotFoundError, SyncForgeError
+from syncforge.application.ports.sync import SyncPair
 from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
 from syncforge.application.volumes.adoption import adopt_volume
 from syncforge.application.volumes.enrollment import enroll_volume, read_manifest
@@ -66,12 +72,14 @@ from syncforge.application.volumes.recovery_files import (
 from syncforge.application.volumes.restoration import restore_identity
 from syncforge.domain.backups import BackupSet
 from syncforge.domain.enums import (
+    ConflictChoice,
     CopyCheck,
     IdentificationVerdict,
     RestoreAction,
     RestoreItemStatus,
     ScheduleKind,
     SetPolicy,
+    SyncAction,
 )
 from syncforge.domain.errors import InvalidEntityStateError
 from syncforge.domain.identifiers import VolumeId, new_volume_id
@@ -79,6 +87,7 @@ from syncforge.domain.paths import RelativePath, make_relative_path
 from syncforge.domain.restores import RestoreRequest
 from syncforge.domain.retention import StoredVersion, judge, plan_cleanup, space_level
 from syncforge.domain.schedules import Schedule, format_period, parse_period
+from syncforge.domain.sync import SyncPlan
 from syncforge.domain.volumes import (
     Identification,
     ManifestCorrupted,
@@ -91,6 +100,7 @@ from syncforge.engines.integrity import IntegrityChecker
 from syncforge.engines.mirror import MirrorPlan, plan_mirror
 from syncforge.engines.restore import RestoreEngine, latest_requests, plan_restore
 from syncforge.engines.scanner import Scanner
+from syncforge.engines.two_way import TwoWaySync
 from syncforge.engines.volume_identity import identify_volumes
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
@@ -100,11 +110,13 @@ from syncforge.infrastructure.catalog.restores import SqliteRestoreLog
 from syncforge.infrastructure.catalog.retention import SqliteRetentionCatalog
 from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
 from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
+from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
 from syncforge.infrastructure.recovery import tool_source
 
 OK, FAILED, REFUSED = 0, 1, 2
+A = SyncAction
 
 
 class Writer(Protocol):
@@ -125,6 +137,8 @@ class Lab:
     now: Callable[[], datetime]
     protection_root: Path | None = None
     """Where restore protection copies go (default: the lab folder)."""
+    sync_store: Path | None = None
+    """Where two-way synchronisation keeps old computer files (default: the lab folder)."""
 
     @property
     def registry(self) -> SqliteVolumeRegistry:
@@ -825,6 +839,11 @@ def command_verify(lab: Lab, target: str) -> int:
 
 
 def _task_name(lab: Lab, schedule: Schedule) -> str:
+    if schedule.pair_id is not None:
+        for pair in SqliteSyncCatalog(lab.catalog).list_pairs():
+            if pair.id == schedule.pair_id:
+                return f"synchronisation {pair.name!r}"
+        return "a deleted synchronisation"
     if schedule.set_id is not None:
         for backup_set in SqliteBackupCatalog(lab.catalog).list_sets():
             if backup_set.id == schedule.set_id:
@@ -837,6 +856,9 @@ def _task_name(lab: Lab, schedule: Schedule) -> str:
 
 def command_schedule_backup(lab: Lab, set_name: str, every: str) -> int:
     backup_set = SqliteBackupCatalog(lab.catalog).find_set(set_name)
+    pair = SqliteSyncCatalog(lab.catalog).find_pair(set_name)
+    if backup_set is None and pair is not None:
+        return _schedule_sync(lab, pair, every)
     if backup_set is None:
         lab.say(f"No backup or mirror named {set_name!r}.")
         return REFUSED
@@ -855,6 +877,23 @@ def command_schedule_backup(lab: Lab, set_name: str, every: str) -> int:
         set_id=backup_set.id,
         period=period,
         at=lab.now(),
+    )
+    lab.say(f"Task {task.id}: {_task_name(lab, task)} every {format_period(period)}.")
+    return OK
+
+
+def _schedule_sync(lab: Lab, pair: SyncPair, every: str) -> int:
+    schedules = SqliteScheduleCatalog(lab.catalog)
+    if any(s.pair_id == pair.id for s in schedules.all()):
+        lab.say(f"{pair.name!r} is already automatic (see: schedules).")
+        return REFUSED
+    try:
+        period = parse_period(every)
+    except InvalidEntityStateError as error:
+        lab.say(str(error))
+        return REFUSED
+    task = schedules.add(
+        ScheduleKind.SYNC, volume_id=pair.volume_id, pair_id=pair.id, period=period, at=lab.now()
     )
     lab.say(f"Task {task.id}: {_task_name(lab, task)} every {format_period(period)}.")
     return OK
@@ -949,6 +988,11 @@ def command_run_due(lab: Lab) -> int:
         try:
             if task.kind is ScheduleKind.VERIFY:
                 outcome = _verify(lab, probed, result)
+            elif task.kind is ScheduleKind.SYNC:
+                pair = next(
+                    p for p in SqliteSyncCatalog(lab.catalog).list_pairs() if p.id == task.pair_id
+                )
+                outcome = command_sync(lab, pair.pc_root, probed.mount_point, automatic=True)
             else:
                 backup_set = next(
                     s for s in SqliteBackupCatalog(lab.catalog).list_sets() if s.id == task.set_id
@@ -973,6 +1017,203 @@ def command_run_due(lab: Lab) -> int:
         )
         code = code if outcome == OK else FAILED
     return code
+
+
+def _sync_store(lab: Lab) -> LocalVolumeAdapter:
+    folder = lab.sync_store or lab_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    return LocalVolumeAdapter(folder, new_volume_id(), label="SyncForge")
+
+
+def _pair_named(lab: Lab, name: str) -> SyncPair | None:
+    pair = SqliteSyncCatalog(lab.catalog).find_pair(name)
+    if pair is None:
+        lab.say(f"No synchronisation named {name!r}.")
+    return pair
+
+
+def _say_sync_plan(lab: Lab, plan: SyncPlan) -> None:
+    lab.say(
+        f"Plan: {len(plan.of(A.TO_KEY))} to the drive, {len(plan.of(A.TO_PC))} to the computer,"
+        f" {len(plan.of(A.DELETE_ON_KEY))} deleted on the computer,"
+        f" {len(plan.of(A.DELETE_ON_PC))} deleted on the drive,"
+        f" {len(plan.of(A.CONFLICT))} conflict(s)."
+    )
+    for path, reason in plan.unreadable[:SCAN_DETAILS_LIMIT]:
+        lab.say(f"  unreadable {path} - {reason} (left as it is)")
+
+
+def command_sync(lab: Lab, folder: str, target: str, *, automatic: bool = False) -> int:
+    """Two-way synchronisation (D02.6, D02-c, D02-d, D02-e)."""
+    pc_path = Path(folder)
+    if not pc_path.is_dir():
+        lab.say(f"The folder does not exist: {folder}")
+        return REFUSED
+    found = find(lab, target)
+    if found is None:
+        return REFUSED
+    probed, result = found
+    if not _writable_removable(lab, probed):
+        return REFUSED
+    if not result.writes_allowed or result.volume_id is None:
+        lab.say(f"Synchronisation refused: the drive is not recognised ({result.verdict}).")
+        return REFUSED
+    if pc_path.resolve().is_relative_to(Path(probed.mount_point).resolve()):
+        lab.say("The folder is on the drive itself: choose a folder of the computer.")
+        return REFUSED
+    name = f"{pc_path.resolve().name} sync"
+    catalog = SqliteSyncCatalog(lab.catalog)
+    pair = catalog.find_pair(name)
+    if pair is not None and pair.volume_id != result.volume_id:
+        lab.say(f"{name!r} belongs to another drive.")
+        return REFUSED
+    if pair is None:
+        if automatic:
+            lab.say(f"{name!r} does not exist any more: run it by hand once.")
+            return REFUSED
+        if SqliteBackupCatalog(lab.catalog).find_set(name) is not None:
+            lab.say(f"The name {name!r} is already used by a backup.")
+            return REFUSED
+        key_root = make_relative_path(f"SyncForge Sync/{pc_path.resolve().name}")
+        if not _confirmed(
+            lab,
+            f"New two-way synchronisation {name!r}: {pc_path.resolve()} <->"
+            f" {probed.mount_point}{str(key_root).replace('/', chr(92))}\n"
+            "Changes made on either side go to the other. An old file is always kept:"
+            " on the drive in SyncForge Versions, on the computer in the SyncForge folder\n"
+            "(Sync versions). Deletions are only proposed; conflicts wait for you.",
+        ):
+            return FAILED
+        pair = catalog.create_pair(
+            name,
+            pc_root=str(pc_path.resolve()),
+            volume_id=result.volume_id,
+            key_root=key_root,
+            at=lab.now(),
+        )
+    pc = LocalVolumeAdapter(Path(pair.pc_root), new_volume_id(), label=name)
+    key = adapter_for(probed)
+    engine = TwoWaySync(catalog, clock=lab.now)
+    plan = engine.plan(pair, pc, key)
+    _say_sync_plan(lab, plan)
+    deletions = plan.of(A.DELETE_ON_KEY, A.DELETE_ON_PC)
+    apply_deletions = False
+    if deletions and automatic:
+        lab.say(
+            f"{len(deletions)} deletion(s) to confirm: run the synchronisation by hand to apply"
+            " them. Nothing is deleted meanwhile."
+        )
+    elif deletions:
+        for item in deletions[:SCAN_DETAILS_LIMIT]:
+            side = "computer" if item.action is A.DELETE_ON_KEY else "drive"
+            lab.say(f"  deleted on the {side}: {item.path}")
+        apply_deletions = (
+            lab.confirm(
+                "Type YES to apply these deletions on the other side (the files go to a"
+                " SyncForge trash, never erased; anything else keeps them): "
+            ).strip()
+            == "YES"
+        )
+        if not apply_deletions:
+            lab.say("The files stay on both sides; you will be asked again next time.")
+    report = engine.run(
+        pair,
+        plan,
+        pc=pc,
+        key=key,
+        pc_store=_sync_store(lab),
+        identification=result,
+        apply_deletions=apply_deletions,
+    )
+    status = "completed" if not report.failed else "partial"
+    lab.say(
+        f"Synchronisation {status}. {report.count(A.TO_KEY)} to the drive,"
+        f" {report.count(A.TO_PC)} to the computer,"
+        f" {report.count(A.DELETE_ON_KEY) + report.count(A.DELETE_ON_PC)} deleted to a trash,"
+        f" {report.count(A.CONFLICT, done=False)} conflict(s) waiting."
+        f" {report.bytes_copied} bytes copied."
+    )
+    shown = [i for i in report.items if i.action not in (A.CONVERGED, A.FORGET)]
+    for item in shown[:SCAN_DETAILS_LIMIT]:
+        state = "done" if item.done else "waiting" if item.action in _SYNC_WAITING else "FAILED"
+        note = f" - {item.note}" if item.note else ""
+        lab.say(f"  {item.action:<13} {state:<7} {item.path}{note}")
+    if len(shown) > SCAN_DETAILS_LIMIT:
+        lab.say(f"  ... and {len(shown) - SCAN_DETAILS_LIMIT} more.")
+    if report.count(A.CONFLICT, done=False):
+        lab.say(f'To decide: conflicts "{name}", then resolve "{name}" <file> --keep pc|key|both')
+    return OK if not report.failed else FAILED
+
+
+_SYNC_WAITING = (A.CONFLICT, A.DELETE_ON_KEY, A.DELETE_ON_PC)
+
+
+def command_conflicts(lab: Lab, name: str) -> int:
+    pair = _pair_named(lab, name)
+    if pair is None:
+        return REFUSED
+    conflicts = SqliteSyncCatalog(lab.catalog).open_conflicts(pair.id)
+    found = _drive_of(lab, pair.volume_id)
+    for path in conflicts:
+        pc_file = Path(pair.pc_root, *path.parts)
+        line = f"  {path}"
+        if pc_file.is_file():
+            stat = pc_file.stat()
+            moment = datetime.fromtimestamp(stat.st_mtime, UTC)
+            line += f"\n      computer: {_size(stat.st_size)}, modified {moment:%Y-%m-%d %H:%M} UTC"
+        if found is not None:
+            key_file = Path(found[0].mount_point, *pair.key_root.parts, *path.parts)
+            if key_file.is_file():
+                stat = key_file.stat()
+                moment = datetime.fromtimestamp(stat.st_mtime, UTC)
+                line += (
+                    f"\n      drive:    {_size(stat.st_size)}, modified {moment:%Y-%m-%d %H:%M} UTC"
+                )
+        lab.say(line)
+    lab.say(
+        f"{len(conflicts)} conflict(s). Dates are shown to help you; SyncForge never uses them."
+    )
+    return OK
+
+
+def command_resolve(lab: Lab, name: str, file: str, keep: str) -> int:
+    pair = _pair_named(lab, name)
+    if pair is None:
+        return REFUSED
+    found = _drive_of(lab, pair.volume_id)
+    if found is None:
+        lab.say("The drive of this synchronisation is not connected (or not recognised).")
+        return REFUSED
+    probed, result = found
+    path = make_relative_path(file.replace("\\", "/"))
+    choice = ConflictChoice(keep)
+    what = {
+        ConflictChoice.PC: "keep the computer's version on both sides (the drive's is kept in"
+        " SyncForge Versions)",
+        ConflictChoice.KEY: "keep the drive's version on both sides (the computer's is kept in"
+        " Sync versions)",
+        ConflictChoice.BOTH: "keep both: the drive's version gets a new name on both sides",
+    }[choice]
+    if not _confirmed(lab, f"Conflict on {path}: {what}."):
+        return FAILED
+    engine = TwoWaySync(SqliteSyncCatalog(lab.catalog), clock=lab.now)
+    try:
+        renamed = engine.resolve(
+            pair,
+            path,
+            choice,
+            pc=LocalVolumeAdapter(Path(pair.pc_root), new_volume_id(), label=name),
+            key=adapter_for(probed),
+            pc_store=_sync_store(lab),
+            identification=result,
+        )
+    except SyncForgeError as error:
+        lab.say(f"Not done: {error.message}")
+        return REFUSED
+    lab.say(f"Conflict on {path} resolved.")
+    if renamed is not None:
+        lab.say(f"The drive's version is now {renamed} on both sides.")
+    return OK
 
 
 def default_probe() -> VolumeProbe:
@@ -1033,6 +1274,16 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
         "number", type=int
     )
     commands.add_parser("run-due", help="run the tasks that are due, asking nothing")
+    sync = commands.add_parser("sync", help="synchronise a folder and a drive both ways")
+    sync.add_argument("source", help="folder of this computer")
+    sync.add_argument("drive", help="for example E:")
+    commands.add_parser("conflicts", help="list the conflicts of a synchronisation").add_argument(
+        "sync", help="name, for example 'Work sync'"
+    )
+    resolve = commands.add_parser("resolve", help="decide a conflict")
+    resolve.add_argument("sync", help="name, for example 'Work sync'")
+    resolve.add_argument("file", help="file inside the synchronised folder")
+    resolve.add_argument("--keep", required=True, choices=["pc", "key", "both"])
     cleanup = commands.add_parser("cleanup", help="delete old versions allowed by the rules")
     cleanup.add_argument("drive", help="for example E:")
     cleanup.add_argument("--as-of", help="judge the rules at this date (YYYY-MM-DD), to try them")
@@ -1077,6 +1328,12 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
             return command_unschedule(lab, args.number)
         case "run-due":
             return command_run_due(lab)
+        case "sync":
+            return command_sync(lab, args.source, args.drive)
+        case "conflicts":
+            return command_conflicts(lab, args.sync)
+        case "resolve":
+            return command_resolve(lab, args.sync, args.file, args.keep)
         case _:
             return command_cleanup(lab, args.drive, args.as_of, args.free_mb)
 

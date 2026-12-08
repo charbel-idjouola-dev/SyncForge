@@ -4,7 +4,7 @@
 |---|---|---|
 | Install | `uv sync --locked --all-groups` | No error |
 | Run | `uv run syncforge` | `SyncForge foundations are ready.` |
-| Tests | `uv run pytest` | macOS: `343 passed`; Windows: `343 passed, 1 skipped` (symbolic links) |
+| Tests | `uv run pytest` | macOS: `381 passed`; Windows: `381 passed, 1 skipped` (symbolic links) |
 | Coverage | `uv run pytest --cov=syncforge --cov-report=term-missing` | Coverage table |
 | Lint | `uv run ruff check .` | `All checks passed!` |
 | Format check | `uv run ruff format --check .` | `... files already formatted` |
@@ -40,6 +40,8 @@ Released builds of SyncForge must be code-signed for the same reason.
 | Back up a folder to a key | `uv run python -m syncforge.interfaces.cli.lab backup C:\path\to\folder E:` |
 | Mirror a folder to a key | `uv run python -m syncforge.interfaces.cli.lab mirror C:\path\to\folder E:` |
 | Restore files from a key | `uv run python -m syncforge.interfaces.cli.lab restore-files Documents [file or folder] [--version N] [--to C:\folder]` |
+| Synchronise a folder both ways | `uv run python -m syncforge.interfaces.cli.lab sync C:\Users\me\Work E:` |
+| Decide a conflict | `uv run python -m syncforge.interfaces.cli.lab resolve "Work sync" notes.txt --keep both` |
 | Check every copy of a key | `uv run python -m syncforge.interfaces.cli.lab verify E:` |
 | Run a backup every day | `uv run python -m syncforge.interfaces.cli.lab schedule-backup Documents --every 1d` |
 | Run the tasks that are due | `uv run python -m syncforge.interfaces.cli.lab run-due` |

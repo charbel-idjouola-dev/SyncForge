@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 from syncforge.domain.enums import ScheduleKind
 from syncforge.domain.errors import InvalidEntityStateError
-from syncforge.domain.identifiers import BackupSetId, VolumeId
+from syncforge.domain.identifiers import BackupSetId, SyncPairId, VolumeId
 
 DEFAULT_BACKUP_PERIOD = timedelta(days=1)
 DEFAULT_VERIFY_PERIOD = timedelta(days=7)
@@ -42,10 +42,13 @@ class Schedule:
     period: timedelta
     last_run_at: datetime | None
     last_status: str | None
+    pair_id: SyncPairId | None = None
 
     def __post_init__(self) -> None:
         if (self.kind is ScheduleKind.BACKUP) != (self.set_id is not None):
             raise InvalidEntityStateError("A backup task names its backup; a check task does not.")
+        if (self.kind is ScheduleKind.SYNC) != (self.pair_id is not None):
+            raise InvalidEntityStateError("A synchronisation task names its pair.")
         if self.period < MINIMUM_PERIOD:
             raise InvalidEntityStateError("A period is at least one hour.")
 
