@@ -2,9 +2,7 @@
 
 import sqlite3
 from datetime import datetime
-from uuid import UUID
 
-from syncforge.application.errors import SyncForgeError
 from syncforge.application.overview import (
     DriveFacts,
     FolderFacts,
@@ -22,7 +20,7 @@ from syncforge.infrastructure.catalog.integrity import SqliteIntegrityCatalog
 from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
-from syncforge.infrastructure.platform.common.connected import adapter_for, identify_connected
+from syncforge.infrastructure.drives import connected_drives
 
 
 def _last_operation(db: sqlite3.Connection, set_id: str) -> tuple[datetime | None, str | None]:
@@ -93,34 +91,22 @@ def load_overview(db: sqlite3.Connection, probe: VolumeProbe, now: datetime) -> 
         )
     folders.sort(key=lambda folder: folder.name.casefold())
 
-    connected: dict[UUID, tuple[str, int | None, int | None, str | None]] = {}
-    for probed, result in identify_connected(probe, registry.known_volumes()):
-        if not result.writes_allowed or result.volume_id is None:
-            continue
-        try:
-            free = adapter_for(probed).free_bytes
-        except SyncForgeError:
-            free = None
-        connected[result.volume_id] = (
-            probed.mount_point,
-            probed.hints.capacity_bytes,
-            free,
-            probed.hints.file_system,
-        )
+    connected, _ = connected_drives(registry, probe)
     integrity = SqliteIntegrityCatalog(db)
     drives: list[DriveFacts] = []
     for record in records:
         here = connected.get(record.volume_id)
+        hints = record.recorded_hints if here is None else here.probed.hints
         drives.append(
             DriveFacts(
                 label=record.label,
-                mount_point=None if here is None else here[0],
-                recognised=here is not None,
-                capacity_bytes=record.recorded_hints.capacity_bytes if here is None else here[1],
-                free_bytes=None if here is None else here[2],
+                mount_point=None if here is None else here.probed.mount_point,
+                recognised=here is not None and here.certain,
+                capacity_bytes=hints.capacity_bytes,
+                free_bytes=None if here is None else here.free_bytes,
                 last_verified_at=integrity.last_verification(record.volume_id),
                 damaged_copies=_damaged(db, record.volume_id),
-                file_system=record.recorded_hints.file_system if here is None else here[3],
+                file_system=hints.file_system,
             )
         )
     return summarise(

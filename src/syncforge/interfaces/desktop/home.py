@@ -160,7 +160,7 @@ class HomePage(QScrollArea):
         block = QVBoxLayout()
         block.setSpacing(4)
         top = QHBoxLayout()
-        where = f"branché en {facts.mount_point}" if facts.mount_point else "débranché"
+        where = texts.connection_place(facts.mount_point, recognised=facts.recognised)
         top.addWidget(label(f"« {facts.label} » · {where}", "section", wrap=True), 1)
         if status.used_ratio is not None:
             top.addWidget(label(f"{round(status.used_ratio * 100)} % utilisé", "muted"))

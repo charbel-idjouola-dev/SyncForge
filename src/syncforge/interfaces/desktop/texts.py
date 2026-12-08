@@ -34,8 +34,13 @@ SPACE = {
 }
 
 
+def number(count: int) -> str:
+    """``1 284``: thousands separated by a narrow no-break space, as in French."""
+    return f"{count:,}".replace(",", "\u202f")
+
+
 def plural(count: int, word: str, many: str | None = None) -> str:
-    return f"{count} {word if count < 2 else (many or word + 's')}"
+    return f"{number(count)} {word if count < 2 else (many or word + 's')}"
 
 
 def moment(at: datetime, now: datetime) -> str:
@@ -97,3 +102,44 @@ def attention(item: AttentionItem) -> str:
             return f"{copies} sur « {item.subject} »"
         case AttentionKind.SPACE:
             return f"Le support « {item.subject} » se remplit"
+
+
+def connection_place(mount_point: str | None, *, recognised: bool) -> str:
+    if mount_point is None:
+        return "débranché"
+    if recognised:
+        return f"branché en {mount_point}"
+    return f"branché en {mount_point}, identité pas certaine"
+
+
+THRESHOLDS = "Seuils : 70 % à suivre · 85 % à surveiller · 95 % presque plein"
+
+CONNECTION_NOTE = {
+    "recognised": "Reconnu avec certitude : SyncForge peut y copier.",
+    "uncertain": (
+        "SyncForge n'est pas certain que ce soit bien ce support : il n'y écrit rien"
+        " tant que ce n'est pas réglé."
+    ),
+    "away": "",
+}
+
+
+def file_system(name: str | None, max_file_bytes: int | None) -> str:
+    if name is None:
+        return "inconnu"
+    if max_file_bytes is not None:
+        return f"{name} (4 Go au plus par fichier)"
+    return name
+
+
+def check_summary(at: datetime, verified: int, damaged: int, missing: int, now: datetime) -> str:
+    text = f"{moment(at, now)} : {plural(verified, 'copie relue', 'copies relues')}"
+    problems: list[str] = []
+    if damaged:
+        problems.append(plural(damaged, "abîmée", "abîmées"))
+    if missing:
+        problems.append(plural(missing, "manquante", "manquantes"))
+    return text + (", " + ", ".join(problems) if problems else ", aucune abîmée")
+
+
+PROBLEM = {"suspect": "abîmée", "missing": "manquante"}
