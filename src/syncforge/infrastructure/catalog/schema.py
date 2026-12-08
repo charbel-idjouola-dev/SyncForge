@@ -207,5 +207,45 @@ ALTER TABLE operation_items_v4 RENAME TO operation_items;
 CREATE INDEX operation_items_by_operation ON operation_items (operation_id, status);
 """
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4)
+SCHEMA_V5 = """
+PRAGMA defer_foreign_keys = ON;
+
+CREATE TABLE operations_v5 (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    kind TEXT NOT NULL CHECK (kind IN ('backup', 'restore')),
+    set_id TEXT REFERENCES backup_sets (id),
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    status TEXT NOT NULL CHECK (status IN (
+        'running', 'completed', 'partial', 'failed', 'cancelled')),
+    note TEXT,
+    CHECK ((status = 'running') = (finished_at IS NULL))
+) STRICT;
+
+INSERT INTO operations_v5 (id, kind, set_id, started_at, finished_at, status, note)
+SELECT id, kind, set_id, started_at, finished_at, status, note FROM operations;
+
+CREATE TABLE operation_items_v5 (
+    id INTEGER PRIMARY KEY,
+    operation_id TEXT NOT NULL REFERENCES operations_v5 (id),
+    path TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN (
+        'copied', 'unchanged', 'unstable', 'error', 'kept', 'moved', 'trashed',
+        'restored', 'identical', 'blocked')),
+    bytes_copied INTEGER NOT NULL DEFAULT 0 CHECK (bytes_copied >= 0),
+    reason TEXT
+) STRICT;
+
+INSERT INTO operation_items_v5 (id, operation_id, path, status, bytes_copied, reason)
+SELECT id, operation_id, path, status, bytes_copied, reason FROM operation_items;
+
+DROP TABLE operation_items;
+DROP TABLE operations;
+ALTER TABLE operations_v5 RENAME TO operations;
+ALTER TABLE operation_items_v5 RENAME TO operation_items;
+CREATE INDEX operations_by_status ON operations (status, started_at);
+CREATE INDEX operation_items_by_operation ON operation_items (operation_id, status);
+"""
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5)
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)
