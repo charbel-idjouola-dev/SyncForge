@@ -80,6 +80,19 @@ See `docs/milestones/02-volume-identity.md` for the rules and the lab report.
 
 See `docs/milestones/03-catalog.md` for the schema and the lab report.
 
+## Backup engine (milestone 04)
+
+- **Engine** (`engines/backup.py`): copies into `*.syncforge-part` with SHA-256
+  computed on the fly, checks the source did not change, reads the copy back,
+  moves the previous copy to `SyncForge Versions` (never deleted), installs the
+  new copy, then records everything in one transaction.
+- **Catalog** (`infrastructure/catalog/backups.py`, schema v2): backup sets,
+  tracked files, operations and the outcome of every file.
+- Files deleted from the source keep their copies; unknown files at the
+  destination are never overwritten; a full destination stops the run.
+
+See `docs/milestones/04-backup.md` for the protocol and the lab report.
+
 ## Contract tests
 
 `tests/contracts/test_filesystem_contract.py` only uses the `VolumeAdapter`

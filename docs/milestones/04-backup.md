@@ -77,3 +77,21 @@ versions folder first.
 Retention and clean-up (milestone 05), synchronisation and mirror policies
 (milestone 06), restoration (milestone 07), scheduling (milestone 08), file
 name transformations for incompatible names (D06.6, reported as errors for now).
+
+## Lab report (2026-12-08)
+
+Windows 11, source `C:\Users\…\Desktop\TestSauvegarde` (NTFS), destination the
+USB key `D:` (FAT32, recognised as `c719eda0-…`). The lab catalog was upgraded
+from schema v1 to v2 on the way, with its automatic backup.
+
+| Step | Observed |
+|---|---|
+| Key recognised before any write | `recognized`, high confidence |
+| First backup (`YES` once) | completed, 2 copied, 27 bytes, files readable in Explorer under their own names |
+| Second run, nothing changed | completed, 2 unchanged, 0 bytes copied |
+| `rapport.txt` changed to "version 2" | completed, 1 copied, 1 unchanged, 11 bytes |
+| Destination content | `rapport.txt` (version 2), `Photos/plage.txt`, `SyncForge Versions/rapport.syncforge-v20261208-172125.txt` containing "version 1" |
+| `Photos/plage.txt` deleted from the source | completed, `kept`: "Missing from the source; the copy is kept." |
+
+The time in version names is UTC (17:21 UTC = 18:21 in Benin), as decided in
+D08-c; the future interface will show local times.
