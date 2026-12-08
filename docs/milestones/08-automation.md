@@ -73,3 +73,7 @@ Run it now: `Start-ScheduledTask -TaskName "SyncForge lab"`. Remove it:
 Launch when a drive is plugged in (a pass at logon and every 6 hours covers it
 for now), notifications, the scheduler inside the future application (D07.3:
 the application's own service), two-way synchronisation (06 b).
+
+A damaged copy that a backup sets aside (moved to `SyncForge Versions` before the
+good copy is installed) is then **forgotten by the catalog**: the file stays on
+the drive, untouched, but it is no longer checked, listed or restored.

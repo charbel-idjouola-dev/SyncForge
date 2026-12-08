@@ -172,6 +172,13 @@ class SqliteBackupCatalog:
                 )
             if item.superseded_copy is not None:
                 old, new = item.superseded_copy
+                # A copy found damaged or missing (D04.2) was never trusted again: once set
+                # aside it is forgotten, and the file stays on the drive, untouched.
+                self._db.execute(
+                    "DELETE FROM stored_copies"
+                    " WHERE volume_id = ? AND path = ? AND status <> 'available'",
+                    (volume_id, str(old)),
+                )
                 self._db.execute(
                     "UPDATE stored_copies SET path = ? WHERE volume_id = ? AND path = ?",
                     (str(new), volume_id, str(old)),

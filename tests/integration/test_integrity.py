@@ -105,10 +105,16 @@ def test_damaged_copy_is_found_and_copied_again(world: World) -> None:
     assert statuses["b.txt"] is BackupItemStatus.COPIED
     with world.key.open_read(p(f"{ROOT}/b.txt")) as stream:
         assert stream.read() == b"beta"
-    assert world.check().healthy is False  # the damaged copy is kept aside, still damaged
+    # the damaged file was set aside, not deleted, and is no longer followed
+    versions = world.key.list_directory(p(f"{ROOT}/SyncForge Versions"))
+    aside = [e.path for e in versions if e.path.name.startswith("b.syncforge-v")]
+    assert len(aside) == 1
+    with world.key.open_read(aside[0]) as stream:
+        assert stream.read() == b"BETA"
+    assert world.check().healthy
+    assert world.integrity.problems(world.volume_id) == []
     copies = [c for f in SqliteRecoveryReader(world.db).read_set(world.set).files for c in f.copies]
-    assert all(c.sha256 for c in copies)
-    assert f"{ROOT}/b.txt" in [str(c.copy_path) for c in copies]
+    assert str(aside[0]) not in [str(c.copy_path) for c in copies]
 
 
 def test_missing_copy_is_found_and_copied_again(world: World) -> None:
