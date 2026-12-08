@@ -125,6 +125,8 @@ class SetPolicy(StrEnum):
     """Versioned backup: deletions on the source never reach the destination."""
     MIRROR = "mirror"
     """Mirror: the destination follows the source; deletions go to the trash after a yes."""
+    TWO_WAY = "two_way"
+    """Two-way synchronisation (sync pairs, milestone 06 b): only in recovery files."""
 
 
 class SpaceLevel(StrEnum):
@@ -200,6 +202,12 @@ class SyncAction(StrEnum):
     """Deleted on both sides: the path is no longer followed."""
     CONFLICT = "conflict"
     """Changed differently on both sides: suspended until a person decides."""
+    MOVE_ON_KEY = "move_on_key"
+    """Moved or renamed on the computer, with certainty: renamed on the drive (D07-b)."""
+    MOVE_ON_PC = "move_on_pc"
+    """Moved or renamed on the drive, with certainty: renamed on the computer (D07-b)."""
+    REPAIR_KEY = "repair_key"
+    """The drive copy was found damaged (D04.2): copied again from the computer."""
 
 
 class ConflictChoice(StrEnum):

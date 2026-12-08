@@ -23,6 +23,9 @@ class RecoveryCopy:
     at: datetime
     """When this content was backed up (for the trash: when it was put there)."""
     kind: CopyKind
+    modified_time_ns: int | None = None
+    """Two-way current files only: the drive file's time at the last synchronisation.
+    A different time means the file was edited on the drive since, not damaged."""
 
 
 @dataclass(frozen=True, slots=True)
