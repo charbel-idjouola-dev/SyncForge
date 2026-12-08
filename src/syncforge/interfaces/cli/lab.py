@@ -61,7 +61,7 @@ from typing import Protocol, TextIO
 
 import syncforge
 from syncforge.application.errors import EntryNotFoundError, SyncForgeError
-from syncforge.application.ports.sync import SyncPair
+from syncforge.application.ports.sync import KeptCopy, SyncPair
 from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
 from syncforge.application.volumes.adoption import adopt_volume
 from syncforge.application.volumes.enrollment import enroll_volume, read_manifest
@@ -82,10 +82,16 @@ from syncforge.domain.enums import (
     SyncAction,
 )
 from syncforge.domain.errors import InvalidEntityStateError
-from syncforge.domain.identifiers import VolumeId, new_volume_id
+from syncforge.domain.identifiers import SyncPairId, VolumeId, new_volume_id
 from syncforge.domain.paths import RelativePath, make_relative_path
 from syncforge.domain.restores import RestoreRequest
-from syncforge.domain.retention import StoredVersion, judge, plan_cleanup, space_level
+from syncforge.domain.retention import (
+    CleanupPlan,
+    StoredVersion,
+    judge,
+    plan_cleanup,
+    space_level,
+)
 from syncforge.domain.schedules import Schedule, format_period, parse_period
 from syncforge.domain.sync import SyncPlan
 from syncforge.domain.volumes import (
@@ -521,7 +527,10 @@ def _refresh_recovery(lab: Lab, probed: ProbedVolume, volume_id: VolumeId) -> No
             volume_id=volume_id,
             generated_at=lab.now(),
             application_version=syncforge.__version__,
-            sets=SqliteRecoveryReader(lab.catalog).sets_on(volume_id),
+            sets=[
+                *SqliteRecoveryReader(lab.catalog).sets_on(volume_id),
+                *SqliteSyncCatalog(lab.catalog).recovery_sets(volume_id),
+            ],
         )
         write_recovery_files(adapter_for(probed), manifest=manifest, tool_source=tool_source())
     except SyncForgeError as error:
@@ -620,10 +629,22 @@ def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | Non
         now = datetime.combine(date.fromisoformat(as_of), time(12), tzinfo=UTC)
         lab.say(f"Rules judged as if today were {as_of} (lab simulation).")
     retention = SqliteRetentionCatalog(lab.catalog)
+    sync_catalog = SqliteSyncCatalog(lab.catalog)
     target_bytes = None if free_mb is None else free_mb * 1024**2
     plan = plan_cleanup(
-        retention.stored_versions(result.volume_id), now=now, target_bytes=target_bytes
+        [
+            *retention.stored_versions(result.volume_id),
+            *sync_catalog.retention_copies(result.volume_id),
+        ],
+        now=now,
+        target_bytes=target_bytes,
     )
+    kept_by_id = {
+        kept.id: (pair, kept)
+        for pair in sync_catalog.list_pairs()
+        if pair.volume_id == result.volume_id
+        for kept in sync_catalog.kept(pair.id)
+    }
     if not plan.copies:
         lab.say("Nothing to delete: the rules keep every remaining version.")
         return OK if plan.enough else FAILED
@@ -645,8 +666,26 @@ def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | Non
         "Current versions and protected versions are never deleted.",
     ):
         return FAILED
+    backup_copies = tuple(c for c in plan.copies if c.copy_id not in kept_by_id)
     engine = CleanupEngine(retention, clock=lab.now)
-    report = engine.execute(plan, result.volume_id, adapter, result, now=now)
+    report = engine.execute(
+        CleanupPlan(backup_copies, plan.prunable_bytes, plan.target_bytes),
+        result.volume_id,
+        adapter,
+        result,
+        now=now,
+    )
+    sync_engine = TwoWaySync(sync_catalog, clock=lab.now)
+    by_pair: dict[SyncPairId, tuple[SyncPair, list[KeptCopy]]] = {}
+    for copy in plan.copies:
+        if copy.copy_id in kept_by_id:
+            pair, kept = kept_by_id[copy.copy_id]
+            by_pair.setdefault(pair.id, (pair, []))[1].append(kept)
+    for pair, copies in by_pair.values():
+        deleted, skipped = sync_engine.delete_kept(pair, copies, adapter)
+        report.deleted.extend(c for c in plan.copies if c.copy_id in {d.id for d in deleted})
+        for kept, reason in skipped:
+            report.skipped.append((next(c for c in plan.copies if c.copy_id == kept.id), reason))
     lab.say(f"Deleted {len(report.deleted)} old version(s), {_size(report.freed_bytes)} freed.")
     for copy, reason in report.skipped:
         lab.say(f"  kept     {copy.path} - {reason}")
@@ -817,6 +856,7 @@ def _verify(lab: Lab, probed: ProbedVolume, result: Identification) -> int:
         f" {report.count(CopyCheck.DAMAGED)} damaged, {report.count(CopyCheck.MISSING)} missing"
         f" ({_size(report.bytes_read)} read)."
     )
+    sync_healthy = _verify_pairs(lab, probed, volume_id)
     problems = [(c, check) for c, check in report.results if check is not CopyCheck.VERIFIED]
     for copy, check in problems[:SCAN_DETAILS_LIMIT]:
         lab.say(f"  {check:<8} {copy.path}")
@@ -828,7 +868,33 @@ def _verify(lab: Lab, probed: ProbedVolume, result: Identification) -> int:
             " the files again if they are still on the computer."
         )
     _refresh_recovery(lab, probed, volume_id)
-    return OK if report.healthy else FAILED
+    return OK if report.healthy and sync_healthy else FAILED
+
+
+def _verify_pairs(lab: Lab, probed: ProbedVolume, volume_id: VolumeId) -> bool:
+    """Drive files of the two-way synchronisations on this drive (milestone 06 c)."""
+    catalog = SqliteSyncCatalog(lab.catalog)
+    healthy = True
+    for pair in catalog.list_pairs():
+        if pair.volume_id != volume_id:
+            continue
+        check = TwoWaySync(catalog, clock=lab.now).check_drive(pair, adapter_for(probed))
+        lab.say(
+            f"Synchronisation {pair.name!r}: {check.verified} files verified,"
+            f" {len(check.damaged)} damaged, {len(check.missing)} missing,"
+            f" {len(check.edited)} edited on the drive since the last synchronisation."
+        )
+        for path in check.damaged[:SCAN_DETAILS_LIMIT]:
+            lab.say(f"  damaged  {path}")
+        for path in check.missing[:SCAN_DETAILS_LIMIT]:
+            lab.say(f"  missing  {path}")
+        if check.damaged:
+            lab.say(
+                "  The next synchronisation replaces damaged files from the computer"
+                " (the damaged copy is set aside, never deleted)."
+            )
+        healthy = healthy and not check.damaged and not check.missing
+    return healthy
 
 
 def command_verify(lab: Lab, target: str) -> int:
@@ -1142,6 +1208,7 @@ def command_sync(lab: Lab, folder: str, target: str, *, automatic: bool = False)
         lab.say(f"  ... and {len(shown) - SCAN_DETAILS_LIMIT} more.")
     if report.count(A.CONFLICT, done=False):
         lab.say(f'To decide: conflicts "{name}", then resolve "{name}" <file> --keep pc|key|both')
+    _refresh_recovery(lab, probed, result.volume_id)
     return OK if not report.failed else FAILED
 
 
@@ -1213,6 +1280,8 @@ def command_resolve(lab: Lab, name: str, file: str, keep: str) -> int:
     lab.say(f"Conflict on {path} resolved.")
     if renamed is not None:
         lab.say(f"The drive's version is now {renamed} on both sides.")
+    if result.volume_id is not None:
+        _refresh_recovery(lab, probed, result.volume_id)
     return OK
 
 
