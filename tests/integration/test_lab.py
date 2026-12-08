@@ -194,3 +194,42 @@ def test_scan_commands(lab: Session, tmp_path: Path) -> None:
     assert lab("scan", key.mount_point, probe=probe) == OK
     assert "moved      a.jpg (from Photos/a.jpg)" in lab.output
     assert "missing    notes.txt" in lab.output
+
+
+def test_backup_command(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    documents = tmp_path / "Documents"
+    (documents / "Docs").mkdir(parents=True)
+    (documents / "Docs" / "notes.txt").write_bytes(b"first")
+    assert lab("backup", str(documents), key.mount_point, probe=probe) == REFUSED
+    assert "not recognised" in lab.output
+    lab("enroll", key.mount_point, probe=probe)
+
+    lab.answer = "no"
+    assert lab("backup", str(documents), key.mount_point, probe=probe) == FAILED
+    lab.answer = "YES"
+    assert lab("backup", str(documents), key.mount_point, probe=probe) == OK
+    assert "Backup completed. copied: 1." in lab.output
+    copy = tmp_path / "D" / "SyncForge Backups" / "Documents" / "Docs" / "notes.txt"
+    assert copy.read_bytes() == b"first"
+
+    lab.answer = "unused: no confirmation the second time"
+    assert lab("backup", str(documents), key.mount_point, probe=probe) == OK
+    assert "unchanged: 1" in lab.output
+    (documents / "Docs" / "notes.txt").write_bytes(b"second version")
+    assert lab("backup", str(documents), key.mount_point, probe=probe) == OK
+    assert "copied: 1" in lab.output
+    versions = tmp_path / "D" / "SyncForge Backups" / "Documents" / "SyncForge Versions" / "Docs"
+    assert [f.read_bytes() for f in versions.iterdir()] == [b"first"]
+
+
+def test_backup_refusals(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    assert lab("backup", str(tmp_path / "nowhere"), key.mount_point, probe=probe) == REFUSED
+    inside = tmp_path / "D" / "folder"
+    inside.mkdir()
+    assert lab("backup", str(inside), key.mount_point, probe=probe) == REFUSED
+    assert "on the destination drive" in lab.output
