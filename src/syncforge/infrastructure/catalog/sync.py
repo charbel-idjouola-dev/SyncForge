@@ -2,15 +2,25 @@
 
 import sqlite3
 from datetime import datetime
-from uuid import UUID
+from pathlib import PurePosixPath
+from uuid import UUID, uuid5
 
 from syncforge.application.errors import CatalogError, InvalidOperationError
-from syncforge.application.ports.sync import SyncPair
-from syncforge.domain.enums import ConflictChoice
-from syncforge.domain.identifiers import SyncPairId, VolumeId, new_sync_pair_id
+from syncforge.application.ports.sync import KeptCopy, SyncPair
+from syncforge.domain.enums import ConflictChoice, SetPolicy
+from syncforge.domain.identifiers import (
+    FileId,
+    FileVersionId,
+    StoredCopyId,
+    SyncPairId,
+    VolumeId,
+    new_sync_pair_id,
+)
 from syncforge.domain.paths import RelativePath, make_relative_path
+from syncforge.domain.recovery import CopyKind, RecoveryCopy, RecoveryFile, RecoverySet
+from syncforge.domain.retention import StoredVersion
 from syncforge.domain.sync import SyncBase, SyncConflict
-from syncforge.infrastructure.catalog.database import to_micros
+from syncforge.infrastructure.catalog.database import from_micros, to_micros
 from syncforge.infrastructure.catalog.volumes import guarded_transaction
 
 _PAIR = "SELECT id, name, pc_root, volume_id, key_root FROM sync_pairs"
@@ -71,13 +81,13 @@ class SqliteSyncCatalog:
         try:
             rows = self._db.execute(
                 "SELECT path, sha256, pc_size_bytes, pc_modified_time_ns, key_size_bytes,"
-                " key_modified_time_ns FROM sync_base WHERE pair_id = ?",
+                " key_modified_time_ns, key_suspect FROM sync_base WHERE pair_id = ?",
                 (str(pair_id),),
             ).fetchall()
         except sqlite3.Error as error:
             raise CatalogError(f"Could not read the catalog: {error}") from error
         result: dict[RelativePath, SyncBase] = {}
-        for path, sha, pc_size, pc_time, key_size, key_time in rows:
+        for path, sha, pc_size, pc_time, key_size, key_time, suspect in rows:
             entry = SyncBase(
                 make_relative_path(str(path)),
                 str(sha),
@@ -85,6 +95,7 @@ class SqliteSyncCatalog:
                 _int(pc_time),
                 int(str(key_size)),
                 _int(key_time),
+                bool(suspect),
             )
             result[entry.path] = entry
         return result
@@ -93,8 +104,9 @@ class SqliteSyncCatalog:
         with guarded_transaction(self._db):
             self._db.execute(
                 "INSERT INTO sync_base (pair_id, path, sha256, pc_size_bytes,"
-                " pc_modified_time_ns, key_size_bytes, key_modified_time_ns, synced_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (pair_id, path) DO UPDATE SET"
+                " pc_modified_time_ns, key_size_bytes, key_modified_time_ns, synced_at,"
+                " key_suspect) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (pair_id, path) DO UPDATE SET key_suspect = excluded.key_suspect,"
                 " sha256 = excluded.sha256, pc_size_bytes = excluded.pc_size_bytes,"
                 " pc_modified_time_ns = excluded.pc_modified_time_ns,"
                 " key_size_bytes = excluded.key_size_bytes,"
@@ -109,6 +121,7 @@ class SqliteSyncCatalog:
                     entry.key_size_bytes,
                     entry.key_modified_time_ns,
                     to_micros(at),
+                    int(entry.key_suspect),
                 ),
             )
 
@@ -171,3 +184,142 @@ class SqliteSyncCatalog:
                     str(path),
                 ),
             )
+
+    def mark_key_suspect(self, pair_id: SyncPairId, path: RelativePath) -> None:
+        """A drive check found the drive copy damaged (D04.2)."""
+        with guarded_transaction(self._db):
+            self._db.execute(
+                "UPDATE sync_base SET key_suspect = 1 WHERE pair_id = ? AND path = ?",
+                (str(pair_id), str(path)),
+            )
+
+    # ----- Copies kept on the drive (SyncForge Versions, SyncForge Trash) ----------
+
+    def record_kept(self, pair_id: SyncPairId, copy: KeptCopy) -> None:
+        with guarded_transaction(self._db):
+            self._db.execute(
+                "INSERT INTO sync_kept"
+                " (id, pair_id, path, copy_path, sha256, size_bytes, kind, kept_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    str(copy.id),
+                    str(pair_id),
+                    str(copy.path),
+                    str(copy.copy_path),
+                    copy.sha256,
+                    copy.size_bytes,
+                    copy.kind,
+                    to_micros(copy.kept_at),
+                ),
+            )
+
+    def kept(self, pair_id: SyncPairId) -> list[KeptCopy]:
+        rows = self._db.execute(
+            "SELECT id, path, copy_path, sha256, size_bytes, kind, kept_at FROM sync_kept"
+            " WHERE pair_id = ? AND deleted_at IS NULL ORDER BY kept_at, copy_path",
+            (str(pair_id),),
+        ).fetchall()
+        return [
+            KeptCopy(
+                UUID(str(kept_id)),
+                make_relative_path(str(path)),
+                make_relative_path(str(copy_path)),
+                str(sha),
+                int(str(size)),
+                str(kind),
+                from_micros(int(str(kept_at))),
+            )
+            for kept_id, path, copy_path, sha, size, kind, kept_at in rows
+        ]
+
+    def mark_kept_deleted(self, kept_id: UUID, *, at: datetime) -> None:
+        with guarded_transaction(self._db):
+            self._db.execute(
+                "UPDATE sync_kept SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+                (to_micros(at), str(kept_id)),
+            )
+
+    def synced_at(self, pair_id: SyncPairId) -> dict[RelativePath, datetime]:
+        rows = self._db.execute(
+            "SELECT path, synced_at FROM sync_base WHERE pair_id = ?", (str(pair_id),)
+        ).fetchall()
+        return {make_relative_path(str(p)): from_micros(int(str(t))) for p, t in rows}
+
+    # ----- Views for the clean-up and the recovery files ---------------------------
+
+    def retention_copies(self, volume_id: VolumeId) -> list[StoredVersion]:
+        """Kept copies of every pair on the volume (deletable) and the current files
+        (never deletable), as the retention rules see them (D03-a)."""
+        result: list[StoredVersion] = []
+        for pair in self.list_pairs():
+            if pair.volume_id != volume_id:
+                continue
+            synced = self.synced_at(pair.id)
+            for path, entry in self.base(pair.id).items():
+                result.append(
+                    StoredVersion(
+                        StoredCopyId(uuid5(pair.id, f"current:{path}")),
+                        FileId(uuid5(pair.id, str(path))),
+                        FileVersionId(uuid5(pair.id, entry.sha256)),
+                        _join(pair.key_root, path),
+                        entry.key_size_bytes,
+                        entry.sha256,
+                        synced[path],
+                        current=True,
+                        protected=False,
+                    )
+                )
+            for kept in self.kept(pair.id):
+                result.append(
+                    StoredVersion(
+                        StoredCopyId(kept.id),
+                        FileId(uuid5(pair.id, str(kept.path))),
+                        FileVersionId(uuid5(pair.id, kept.sha256)),
+                        kept.copy_path,
+                        kept.size_bytes,
+                        kept.sha256,
+                        kept.kept_at,
+                        current=False,
+                        protected=False,
+                    )
+                )
+        return result
+
+    def recovery_sets(self, volume_id: VolumeId) -> list[RecoverySet]:
+        sets: list[RecoverySet] = []
+        for pair in self.list_pairs():
+            if pair.volume_id != volume_id:
+                continue
+            base = self.base(pair.id)
+            synced = self.synced_at(pair.id)
+            copies: dict[RelativePath, list[RecoveryCopy]] = {}
+            for kept in self.kept(pair.id):
+                kind = CopyKind.TRASH if kept.kind == "trash" else CopyKind.VERSION
+                copies.setdefault(kept.path, []).append(
+                    RecoveryCopy(kept.copy_path, kept.sha256, kept.size_bytes, kept.kept_at, kind)
+                )
+            for path, entry in base.items():
+                if entry.key_suspect:
+                    continue
+                copies.setdefault(path, []).append(
+                    RecoveryCopy(
+                        _join(pair.key_root, path),
+                        entry.sha256,
+                        entry.key_size_bytes,
+                        synced[path],
+                        CopyKind.CURRENT,
+                        entry.key_modified_time_ns,
+                    )
+                )
+            files = tuple(
+                RecoveryFile(path, path in base, tuple(found))
+                for path, found in sorted(copies.items(), key=lambda item: str(item[0]))
+            )
+            sets.append(
+                RecoverySet(pair.name, SetPolicy.TWO_WAY, pair.pc_root, pair.key_root, files)
+            )
+        return sets
+
+
+def _join(root: RelativePath, path: RelativePath) -> RelativePath:
+    return make_relative_path(str(PurePosixPath(root, path)))

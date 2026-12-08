@@ -2,6 +2,8 @@
 
 import io
 import sqlite3
+import subprocess
+import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -535,6 +537,7 @@ def test_two_way_sync_from_the_lab(lab: Session, tmp_path: Path) -> None:
     lab.answer = "YES"
     assert lab("sync", str(work), key.mount_point, probe=probe) == OK
     assert "Plan: 2 to the drive, 0 to the computer" in lab.output
+    assert "0 moved or renamed, 0 damaged drive copy(ies) to repair." in lab.output
     assert (synced / "a.txt").read_bytes() == b"alpha"
 
     # changed on the drive (another computer), deleted on this computer
@@ -587,3 +590,53 @@ def test_automatic_sync_never_deletes(lab: Session, tmp_path: Path) -> None:
     assert "1 deletion(s) to confirm" in lab.output
     assert (synced / "b.txt").exists()
     assert (work / "c.txt").read_bytes() == b"gamma"
+
+
+def test_sync_pairs_in_verify_cleanup_and_recovery(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    work = tmp_path / "Work"
+    work.mkdir()
+    (work / "a.txt").write_bytes(b"alpha")
+    lab("sync", str(work), key.mount_point, probe=probe)
+    (work / "a.txt").write_bytes(b"alpha 2")
+    assert lab("sync", str(work), key.mount_point, probe=probe) == OK
+    synced = tmp_path / "D" / "SyncForge Sync" / "Work"
+
+    manifest = tmp_path / "D" / ".syncforge" / "recovery" / "recovery-manifest.json"
+    text = manifest.read_text(encoding="utf-8")
+    assert '"policy": "two_way"' in text
+    assert '"mtime_ns"' in text
+
+    assert lab("verify", key.mount_point, probe=probe) == OK
+    assert "Synchronisation 'Work sync': 2 files verified, 0 damaged, 0 missing" in lab.output
+
+    # an edit made on the drive is not damage, for SyncForge nor for recover.py
+    (synced / "a.txt").write_bytes(b"edited on the drive")
+    assert lab("verify", key.mount_point, probe=probe) == OK
+    assert "1 edited on the drive since the last synchronisation" in lab.output
+    script = tmp_path / "D" / ".syncforge" / "recovery" / "recover.py"
+    tool = subprocess.run(
+        [sys.executable, "-I", str(script), "verify"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert tool.returncode == 0, tool.stdout + tool.stderr
+    assert "1 edited since the last synchronisation" in tool.stdout
+    out = tmp_path / "out"
+    tool = subprocess.run(
+        [sys.executable, "-I", str(script), "extract", "Work sync", str(out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert tool.returncode == 0, tool.stdout + tool.stderr
+    assert (out / "a.txt").read_bytes() == b"edited on the drive"
+
+    # a year later, the rules allow deleting the old drive copy of a.txt
+    assert lab("cleanup", key.mount_point, "--as-of", "2027-12-31", probe=probe) == OK
+    assert "SyncForge Sync/Work/SyncForge Versions/a.syncforge-v" in lab.output
+    assert "Deleted 1 old version(s)" in lab.output
+    assert not list((synced / "SyncForge Versions").iterdir())

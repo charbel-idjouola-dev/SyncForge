@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
+from uuid import UUID
 
 from syncforge.domain.enums import ConflictChoice
 from syncforge.domain.identifiers import SyncPairId, VolumeId
@@ -17,6 +18,23 @@ class SyncPair:
     pc_root: str
     volume_id: VolumeId
     key_root: RelativePath
+
+
+@dataclass(frozen=True, slots=True)
+class KeptCopy:
+    """An old drive copy kept by a synchronisation: in SyncForge Versions (replaced)
+    or SyncForge Trash (deleted on the computer)."""
+
+    id: UUID
+    path: RelativePath
+    """Logical path in the pair."""
+    copy_path: RelativePath
+    """Where it is on the drive, from its root."""
+    sha256: str
+    size_bytes: int
+    kind: str
+    """``version`` or ``trash``."""
+    kept_at: datetime
 
 
 class SyncCatalog(Protocol):
@@ -42,3 +60,11 @@ class SyncCatalog(Protocol):
     ) -> None:
         """``None``: the conflict disappeared by itself (superseded)."""
         ...
+
+    def mark_key_suspect(self, pair_id: SyncPairId, path: RelativePath) -> None: ...
+
+    def record_kept(self, pair_id: SyncPairId, copy: KeptCopy) -> None: ...
+
+    def kept(self, pair_id: SyncPairId) -> list[KeptCopy]: ...
+
+    def mark_kept_deleted(self, kept_id: UUID, *, at: datetime) -> None: ...

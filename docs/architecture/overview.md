@@ -155,7 +155,8 @@ See `docs/milestones/08-automation.md`.
   when asked, conflicts suspended and resolved by a person.
 - **Catalog** (`infrastructure/catalog/sync.py`): pairs, bases, conflicts.
 
-See `docs/milestones/06b-two-way.md`.
+See `docs/milestones/06b-two-way.md` and, for moves, drive checks, clean-up and
+recovery of pairs, `docs/milestones/06c-two-way-coverage.md`.
 
 ## Contract tests
 

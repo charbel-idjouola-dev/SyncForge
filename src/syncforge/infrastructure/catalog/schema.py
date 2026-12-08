@@ -334,6 +334,25 @@ DROP TABLE schedules;
 ALTER TABLE schedules_v7 RENAME TO schedules;
 """
 
+SCHEMA_V8 = """
+ALTER TABLE sync_base ADD COLUMN key_suspect INTEGER NOT NULL DEFAULT 0
+    CHECK (key_suspect IN (0, 1));
+
+CREATE TABLE sync_kept (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    pair_id TEXT NOT NULL REFERENCES sync_pairs (id),
+    path TEXT NOT NULL,
+    copy_path TEXT NOT NULL,
+    sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+    size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+    kind TEXT NOT NULL CHECK (kind IN ('version', 'trash')),
+    kept_at INTEGER NOT NULL,
+    deleted_at INTEGER
+) STRICT;
+
+CREATE INDEX sync_kept_pair ON sync_kept (pair_id, deleted_at);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V1,
     SCHEMA_V2,
@@ -342,5 +361,6 @@ MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V5,
     SCHEMA_V6,
     SCHEMA_V7,
+    SCHEMA_V8,
 )
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)
