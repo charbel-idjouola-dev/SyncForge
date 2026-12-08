@@ -13,7 +13,7 @@ from syncforge.domain.enums import VolumeEventKind
 from syncforge.domain.volumes import SystemHints
 from syncforge.infrastructure.catalog.database import open_catalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
-from syncforge.interfaces.cli.lab import FAILED, OK, REFUSED, Lab, run
+from syncforge.interfaces.cli.lab import FAILED, OK, REFUSED, Lab, run, take_run_lock
 
 pytestmark = pytest.mark.integration
 HINTS = SystemHints("C052-0E64", "FAT32", 4_000_000_000)
@@ -423,3 +423,96 @@ def test_recovery_files_and_deleted_files_of_a_mirror(lab: Session, tmp_path: Pa
     assert lab("restore-files", "Work mirror", "--deleted", "--version", "1", probe=probe) == (
         REFUSED
     )
+
+
+def test_verify_finds_a_damaged_copy_and_the_next_backup_repairs(
+    lab: Session, tmp_path: Path
+) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    source = tmp_path / "Docs"
+    source.mkdir()
+    (source / "a.txt").write_bytes(b"alpha")
+    assert lab("backup", str(source), key.mount_point, probe=probe) == OK
+    assert lab("verify", key.mount_point, probe=probe) == OK
+    assert "1 copies verified, 0 damaged, 0 missing" in lab.output
+    copy = tmp_path / "D" / "SyncForge Backups" / "Docs" / "a.txt"
+    copy.write_bytes(b"ALPHA")
+    assert lab("verify", key.mount_point, probe=probe) == FAILED
+    assert "damaged  SyncForge Backups/Docs/a.txt" in lab.output
+    assert "Nothing was deleted" in lab.output
+    assert lab("backup", str(source), key.mount_point, probe=probe) == OK
+    assert copy.read_bytes() == b"alpha"
+
+
+def test_automatic_tasks(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    work = tmp_path / "Work"
+    work.mkdir()
+    (work / "a.txt").write_bytes(b"alpha")
+    (work / "b.txt").write_bytes(b"beta")
+    assert lab("mirror", str(work), key.mount_point, probe=probe) == OK
+    assert lab("schedule-backup", "Nope", probe=probe) == REFUSED
+    assert lab("schedule-backup", "Work mirror", "--every", "30m", probe=probe) == REFUSED
+    assert lab("schedule-backup", "Work mirror", probe=probe) == OK
+    assert "Task 1: mirror 'Work mirror' every 1d." in lab.output
+    assert lab("schedule-backup", "Work mirror", probe=probe) == REFUSED
+    assert lab("schedule-verify", key.mount_point, probe=probe) == OK
+    assert "Task 2: check of drive KEY every 7d." in lab.output
+
+    # first pass: both never ran, both run; nothing is asked
+    lab.answer = "should never be read"
+    (work / "c.txt").write_bytes(b"gamma")
+    (work / "b.txt").unlink()
+    assert lab("run-due", probe=probe) == OK
+    assert "-- mirror 'Work mirror'" in lab.output
+    assert "1 file(s) were deleted from the computer: their copies stay" in lab.output
+    assert (tmp_path / "D" / "SyncForge Mirrors" / "Work" / "b.txt").exists()
+    assert (tmp_path / "D" / "SyncForge Mirrors" / "Work" / "c.txt").exists()
+    assert "-- check of drive KEY" in lab.output
+    assert lab("run-due", probe=probe) == OK
+    assert "Nothing is due." in lab.output
+
+    # a day later the mirror is due again, the check is not; then the drive is away
+    lab.now += timedelta(days=1)
+    assert lab("run-due", probe=FakeProbe()) == OK
+    assert "due, but its drive is not connected" in lab.output
+    # three days later with the drive back: missed runs are reported, run once
+    lab.now += timedelta(days=3)
+    assert lab("run-due", probe=probe) == OK
+    assert "3 run(s) missed" in lab.output
+    assert "check of drive KEY" not in lab.output
+
+    assert lab("schedules", probe=probe) == OK
+    assert "1. mirror 'Work mirror' every 1d: last done 2026-12-12 00:00 UTC" in lab.output
+    assert "2 automatic task(s)." in lab.output
+    assert lab("unschedule", "2", probe=probe) == OK
+    assert lab("unschedule", "2", probe=probe) == REFUSED
+
+
+def test_failed_automatic_backup_is_tried_again(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    source = tmp_path / "Docs"
+    source.mkdir()
+    (source / "a.txt").write_bytes(b"alpha")
+    lab("backup", str(source), key.mount_point, probe=probe)
+    lab("schedule-backup", "Docs", probe=probe)
+    (source / "a.txt").unlink()
+    source.rmdir()
+    assert lab("run-due", probe=probe) == FAILED
+    lab.now += timedelta(hours=6)
+    assert lab("run-due", probe=probe) == FAILED
+    assert "-- backup 'Docs'" in lab.output
+
+
+def test_run_lock(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 8, tzinfo=UTC)
+    first = take_run_lock(tmp_path, now)
+    assert first is not None
+    assert take_run_lock(tmp_path, now) is None
+    assert take_run_lock(tmp_path, now + timedelta(days=30)) is not None
