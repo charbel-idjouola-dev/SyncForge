@@ -13,7 +13,7 @@ def test_package_can_be_imported() -> None:
 
 
 def test_package_version_is_defined() -> None:
-    assert syncforge.__version__ == "0.7.1"
+    assert syncforge.__version__ == "0.8.0"
 
 
 def test_installed_distribution_version_matches() -> None:

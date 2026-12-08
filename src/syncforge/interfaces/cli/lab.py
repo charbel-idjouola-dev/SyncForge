@@ -16,6 +16,12 @@ Usage::
     uv run python -m syncforge.interfaces.cli.lab restore-files Documents [Docs\\report.pdf]
         [--version 2] [--to C:\\Restored]
     uv run python -m syncforge.interfaces.cli.lab cleanup E: [--as-of 2027-12-31] [--free-mb 100]
+    uv run python -m syncforge.interfaces.cli.lab verify E:
+    uv run python -m syncforge.interfaces.cli.lab schedule-backup Documents [--every 1d]
+    uv run python -m syncforge.interfaces.cli.lab schedule-verify E: [--every 7d]
+    uv run python -m syncforge.interfaces.cli.lab schedules
+    uv run python -m syncforge.interfaces.cli.lab unschedule 2
+    uv run python -m syncforge.interfaces.cli.lab run-due
 
 ``list``, ``adopt``, ``history`` and ``scan`` never write on a drive. ``enroll`` and ``restore``
 write only in the ``.syncforge`` folder of one removable drive, after a typed
@@ -28,22 +34,28 @@ confirmation; a current file is replaced only after a verified protection copy.
 ``versions``, ``protect`` and ``unprotect`` only touch the catalog.
 ``cleanup`` deletes old versions allowed by the retention rules, after a typed
 confirmation; ``--as-of`` judges the rules at another date, to try them.
+``verify`` reads back every copy of a drive and marks damaged or missing ones
+(never deletes). ``run-due`` runs the automatic tasks that are due, asks nothing,
+appends to ``automatic-runs.log`` and never sends mirror deletions to the trash;
+the Windows Task Scheduler calls it (see docs/milestones/08-automation.md).
 The lab keeps its own catalog (``lab-catalog.sqlite3``), separate
 from the future real catalog.
 """
 
 import argparse
+import contextlib
 import os
 import sqlite3
 import sys
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import TextIO
+from typing import Protocol, TextIO
 
 import syncforge
-from syncforge.application.errors import SyncForgeError
+from syncforge.application.errors import EntryNotFoundError, SyncForgeError
 from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
 from syncforge.application.volumes.adoption import adopt_volume
 from syncforge.application.volumes.enrollment import enroll_volume, read_manifest
@@ -54,15 +66,19 @@ from syncforge.application.volumes.recovery_files import (
 from syncforge.application.volumes.restoration import restore_identity
 from syncforge.domain.backups import BackupSet
 from syncforge.domain.enums import (
+    CopyCheck,
     IdentificationVerdict,
     RestoreAction,
     RestoreItemStatus,
+    ScheduleKind,
     SetPolicy,
 )
+from syncforge.domain.errors import InvalidEntityStateError
 from syncforge.domain.identifiers import VolumeId, new_volume_id
 from syncforge.domain.paths import RelativePath, make_relative_path
 from syncforge.domain.restores import RestoreRequest
 from syncforge.domain.retention import StoredVersion, judge, plan_cleanup, space_level
+from syncforge.domain.schedules import Schedule, format_period, parse_period
 from syncforge.domain.volumes import (
     Identification,
     ManifestCorrupted,
@@ -71,21 +87,28 @@ from syncforge.domain.volumes import (
 )
 from syncforge.engines.backup import BackupEngine
 from syncforge.engines.cleanup import CleanupEngine
+from syncforge.engines.integrity import IntegrityChecker
 from syncforge.engines.mirror import MirrorPlan, plan_mirror
 from syncforge.engines.restore import RestoreEngine, latest_requests, plan_restore
 from syncforge.engines.scanner import Scanner
 from syncforge.engines.volume_identity import identify_volumes
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
+from syncforge.infrastructure.catalog.integrity import SqliteIntegrityCatalog
 from syncforge.infrastructure.catalog.recovery import SqliteRecoveryReader
 from syncforge.infrastructure.catalog.restores import SqliteRestoreLog
 from syncforge.infrastructure.catalog.retention import SqliteRetentionCatalog
 from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
+from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
 from syncforge.infrastructure.recovery import tool_source
 
 OK, FAILED, REFUSED = 0, 1, 2
+
+
+class Writer(Protocol):
+    def write(self, text: str, /) -> int: ...
 
 
 def lab_folder() -> Path:
@@ -97,7 +120,7 @@ def lab_folder() -> Path:
 class Lab:
     probe: VolumeProbe
     catalog: sqlite3.Connection
-    out: TextIO
+    out: Writer
     confirm: Callable[[str], str]
     now: Callable[[], datetime]
     protection_root: Path | None = None
@@ -363,7 +386,11 @@ def _say_plan(lab: Lab, plan: MirrorPlan) -> None:
         lab.say(f"  ... and {len(lines) - SCAN_DETAILS_LIMIT} more.")
 
 
-def _run_set(lab: Lab, source_folder: str, target: str, policy: SetPolicy) -> int:
+def _run_set(
+    lab: Lab, source_folder: str, target: str, policy: SetPolicy, *, automatic: bool = False
+) -> int:
+    """``automatic``: no question is asked (run-due); an unknown set is refused and
+    mirror deletions are only reported, never sent to the trash (D07-d)."""
     mirror = policy is SetPolicy.MIRROR
     what = "Mirror" if mirror else "Backup"
     source_path = Path(source_folder)
@@ -400,6 +427,9 @@ def _run_set(lab: Lab, source_folder: str, target: str, policy: SetPolicy) -> in
         tracked = catalog.tracked_files(backup_set.id) if backup_set else {}
         plan = plan_mirror(source, tracked)
         _say_plan(lab, plan)
+    if backup_set is None and automatic:
+        lab.say(f"{name!r} does not exist any more: run it by hand once.")
+        return REFUSED
     if backup_set is None:
         if mirror:
             text = (
@@ -423,7 +453,12 @@ def _run_set(lab: Lab, source_folder: str, target: str, policy: SetPolicy) -> in
             policy=policy,
         )
     trash: list[RelativePath] = []
-    if plan is not None and plan.deletions:
+    if plan is not None and plan.deletions and automatic:
+        lab.say(
+            f"{len(plan.deletions)} file(s) were deleted from the computer: their copies stay"
+            " in the mirror. Run the mirror by hand to send them to SyncForge Trash."
+        )
+    elif plan is not None and plan.deletions:
         lab.say(f"{len(plan.deletions)} file(s) were deleted from the computer.")
         if (
             lab.confirm(
@@ -754,6 +789,192 @@ def command_restore_files(
     return OK if report.status == "completed" else FAILED
 
 
+def _verify(lab: Lab, probed: ProbedVolume, result: Identification) -> int:
+    volume_id = result.volume_id
+    if not result.writes_allowed or volume_id is None:
+        lab.say(f"Check refused: the drive is not recognised (verdict {result.verdict}).")
+        return REFUSED
+    integrity = SqliteIntegrityCatalog(lab.catalog)
+    report = IntegrityChecker(integrity, clock=lab.now).check(
+        volume_id, adapter_for(probed), result
+    )
+    lab.say(
+        f"Drive {probed.mount_point} checked: {report.count(CopyCheck.VERIFIED)} copies verified,"
+        f" {report.count(CopyCheck.DAMAGED)} damaged, {report.count(CopyCheck.MISSING)} missing"
+        f" ({_size(report.bytes_read)} read)."
+    )
+    problems = [(c, check) for c, check in report.results if check is not CopyCheck.VERIFIED]
+    for copy, check in problems[:SCAN_DETAILS_LIMIT]:
+        lab.say(f"  {check:<8} {copy.path}")
+    if len(problems) > SCAN_DETAILS_LIMIT:
+        lab.say(f"  ... and {len(problems) - SCAN_DETAILS_LIMIT} more.")
+    if problems:
+        lab.say(
+            "These copies are no longer trusted. Nothing was deleted; the next backup copies"
+            " the files again if they are still on the computer."
+        )
+    _refresh_recovery(lab, probed, volume_id)
+    return OK if report.healthy else FAILED
+
+
+def command_verify(lab: Lab, target: str) -> int:
+    found = find(lab, target)
+    if found is None:
+        return REFUSED
+    return _verify(lab, *found)
+
+
+def _task_name(lab: Lab, schedule: Schedule) -> str:
+    if schedule.set_id is not None:
+        for backup_set in SqliteBackupCatalog(lab.catalog).list_sets():
+            if backup_set.id == schedule.set_id:
+                kind = "mirror" if backup_set.policy is SetPolicy.MIRROR else "backup"
+                return f"{kind} {backup_set.name!r}"
+        return "a deleted backup"
+    volume = lab.registry.get(schedule.volume_id)
+    return f"check of drive {volume.label if volume else schedule.volume_id}"
+
+
+def command_schedule_backup(lab: Lab, set_name: str, every: str) -> int:
+    backup_set = SqliteBackupCatalog(lab.catalog).find_set(set_name)
+    if backup_set is None:
+        lab.say(f"No backup or mirror named {set_name!r}.")
+        return REFUSED
+    schedules = SqliteScheduleCatalog(lab.catalog)
+    if any(s.set_id == backup_set.id for s in schedules.all()):
+        lab.say(f"{set_name!r} is already automatic (see: schedules).")
+        return REFUSED
+    try:
+        period = parse_period(every)
+    except InvalidEntityStateError as error:
+        lab.say(str(error))
+        return REFUSED
+    task = schedules.add(
+        ScheduleKind.BACKUP,
+        volume_id=backup_set.destination_volume_id,
+        set_id=backup_set.id,
+        period=period,
+        at=lab.now(),
+    )
+    lab.say(f"Task {task.id}: {_task_name(lab, task)} every {format_period(period)}.")
+    return OK
+
+
+def command_schedule_verify(lab: Lab, target: str, every: str) -> int:
+    found = find(lab, target)
+    if found is None:
+        return REFUSED
+    _, result = found
+    if not result.writes_allowed or result.volume_id is None:
+        lab.say(f"Refused: the drive is not recognised (verdict {result.verdict}).")
+        return REFUSED
+    schedules = SqliteScheduleCatalog(lab.catalog)
+    if any(
+        s.kind is ScheduleKind.VERIFY and s.volume_id == result.volume_id for s in schedules.all()
+    ):
+        lab.say("This drive is already checked automatically (see: schedules).")
+        return REFUSED
+    try:
+        period = parse_period(every)
+    except InvalidEntityStateError as error:
+        lab.say(str(error))
+        return REFUSED
+    task = schedules.add(
+        ScheduleKind.VERIFY, volume_id=result.volume_id, period=period, at=lab.now()
+    )
+    lab.say(f"Task {task.id}: {_task_name(lab, task)} every {format_period(period)}.")
+    return OK
+
+
+def command_schedules(lab: Lab) -> int:
+    tasks = SqliteScheduleCatalog(lab.catalog).all()
+    now = lab.now()
+    for task in tasks:
+        last = (
+            "never run"
+            if task.last_run_at is None
+            else f"last done {task.last_run_at:%Y-%m-%d %H:%M} UTC"
+        )
+        status = f", last result {task.last_status}" if task.last_status else ""
+        due = (
+            "due now"
+            if task.is_due(now)
+            else (
+                f"next {task.last_run_at + task.period:%Y-%m-%d %H:%M} UTC"
+                if task.last_run_at
+                else ""
+            )
+        )
+        lab.say(
+            f"  {task.id}. {_task_name(lab, task)} every {format_period(task.period)}:"
+            f" {last}{status}; {due}"
+        )
+    lab.say(f"{len(tasks)} automatic task(s).")
+    return OK
+
+
+def command_unschedule(lab: Lab, number: int) -> int:
+    schedules = SqliteScheduleCatalog(lab.catalog)
+    try:
+        name = _task_name(lab, schedules.get(number))
+        schedules.remove(number)
+    except EntryNotFoundError as error:
+        lab.say(error.message)
+        return REFUSED
+    lab.say(f"Task {number} ({name}) removed. Nothing on the drives was touched.")
+    return OK
+
+
+def command_run_due(lab: Lab) -> int:
+    """Run every automatic task that is due, without asking anything (D07.3, D07.4)."""
+    now = lab.now()
+    lab.say(f"== Automatic run {now:%Y-%m-%d %H:%M} UTC ==")
+    schedules = SqliteScheduleCatalog(lab.catalog)
+    due = [task for task in schedules.all() if task.is_due(now)]
+    if not due:
+        lab.say("Nothing is due.")
+        return OK
+    code = OK
+    for task in due:
+        name = _task_name(lab, task)
+        found = _drive_of(lab, task.volume_id)
+        if found is None:
+            lab.say(f"{name}: due, but its drive is not connected. It runs when the drive is.")
+            continue
+        missed = task.missed(now)
+        if missed:
+            lab.say(f"{name}: {missed} run(s) missed (computer off or drive away); run once now.")
+        lab.say(f"-- {name}")
+        probed, result = found
+        try:
+            if task.kind is ScheduleKind.VERIFY:
+                outcome = _verify(lab, probed, result)
+            else:
+                backup_set = next(
+                    s for s in SqliteBackupCatalog(lab.catalog).list_sets() if s.id == task.set_id
+                )
+                outcome = _run_set(
+                    lab,
+                    backup_set.source_root,
+                    probed.mount_point,
+                    backup_set.policy,
+                    automatic=True,
+                )
+        except (SyncForgeError, StopIteration) as error:
+            lab.say(f"{name}: failed - {getattr(error, 'message', error)}")
+            outcome = FAILED
+        # A check that finds damage did its work; a backup that failed is tried again.
+        done = outcome == OK or (task.kind is ScheduleKind.VERIFY and outcome == FAILED)
+        schedules.record_run(
+            task.id,
+            at=now,
+            status="completed" if outcome == OK else "problems",
+            done=done,
+        )
+        code = code if outcome == OK else FAILED
+    return code
+
+
 def default_probe() -> VolumeProbe:
     if sys.platform != "win32":
         raise SystemExit("The volume lab runs on Windows only.")
@@ -798,6 +1019,20 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
     restore_files.add_argument(
         "--deleted", action="store_true", help="files deleted from the source (mirror trash)"
     )
+    commands.add_parser("verify", help="read back every copy of a drive").add_argument("drive")
+    schedule_backup = commands.add_parser(
+        "schedule-backup", help="run a backup or mirror automatically"
+    )
+    schedule_backup.add_argument("backup", help="backup or mirror name")
+    schedule_backup.add_argument("--every", default="1d", help="period: 6h, 1d... (default 1d)")
+    schedule_verify = commands.add_parser("schedule-verify", help="check a drive automatically")
+    schedule_verify.add_argument("drive")
+    schedule_verify.add_argument("--every", default="7d", help="period (default 7d)")
+    commands.add_parser("schedules", help="list the automatic tasks")
+    commands.add_parser("unschedule", help="remove an automatic task").add_argument(
+        "number", type=int
+    )
+    commands.add_parser("run-due", help="run the tasks that are due, asking nothing")
     cleanup = commands.add_parser("cleanup", help="delete old versions allowed by the rules")
     cleanup.add_argument("drive", help="for example E:")
     cleanup.add_argument("--as-of", help="judge the rules at this date (YYYY-MM-DD), to try them")
@@ -830,20 +1065,92 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
             return command_restore_files(
                 lab, args.backup, args.file, args.version, args.to, deleted=args.deleted
             )
+        case "verify":
+            return command_verify(lab, args.drive)
+        case "schedule-backup":
+            return command_schedule_backup(lab, args.backup, args.every)
+        case "schedule-verify":
+            return command_schedule_verify(lab, args.drive, args.every)
+        case "schedules":
+            return command_schedules(lab)
+        case "unschedule":
+            return command_unschedule(lab, args.number)
+        case "run-due":
+            return command_run_due(lab)
         case _:
             return command_cleanup(lab, args.drive, args.as_of, args.free_mb)
 
 
+AUTOMATIC_LOG = "automatic-runs.log"
+RUN_LOCK = "run-due.lock"
+STALE_LOCK = timedelta(hours=12)
+
+
+class _Tee:
+    """Console (absent under pythonw) and log file together."""
+
+    def __init__(self, *streams: TextIO | None) -> None:
+        self._streams = [s for s in streams if s is not None]
+
+    def write(self, text: str) -> int:
+        for stream in self._streams:
+            stream.write(text)
+        return len(text)
+
+    def flush(self) -> None:
+        for stream in self._streams:
+            stream.flush()
+
+
+def take_run_lock(folder: Path, now: datetime) -> Path | None:
+    """One automatic run at a time; a lock older than 12 hours is from a crash."""
+    lock = folder / RUN_LOCK
+    with contextlib.suppress(FileNotFoundError):
+        age = now - datetime.fromtimestamp(lock.stat().st_mtime, UTC)
+        if age > STALE_LOCK:
+            lock.unlink()
+    try:
+        with lock.open("x", encoding="utf-8") as stream:
+            stream.write(f"{os.getpid()}\n")
+    except FileExistsError:
+        return None
+    return lock
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
     folder = lab_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    automatic = arguments[:1] == ["run-due"]
+    lock = None
+    if automatic:
+        lock = take_run_lock(folder, datetime.now(UTC))
+        if lock is None:
+            return OK  # another automatic run is working
     catalog = open_catalog(
         folder / "lab-catalog.sqlite3", application_version=syncforge.__version__
     )
     try:
+        if automatic:
+            with (folder / AUTOMATIC_LOG).open("a", encoding="utf-8") as log:
+                lab = Lab(
+                    default_probe(),
+                    catalog,
+                    _Tee(sys.stdout, log),
+                    lambda _: "",  # an automatic run never says YES
+                    lambda: datetime.now(UTC),
+                )
+                try:
+                    return run(lab, arguments)
+                except Exception:  # no console under the Task Scheduler: keep the reason
+                    log.write(traceback.format_exc())
+                    return FAILED
         lab = Lab(default_probe(), catalog, sys.stdout, input, lambda: datetime.now(UTC))
-        return run(lab, sys.argv[1:] if argv is None else argv)
+        return run(lab, arguments)
     finally:
         catalog.close()
+        if lock is not None:
+            lock.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

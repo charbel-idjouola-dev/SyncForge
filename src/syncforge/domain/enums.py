@@ -163,3 +163,18 @@ class RestoreItemStatus(StrEnum):
     IDENTICAL = "identical"
     BLOCKED = "blocked"
     ERROR = "error"
+
+
+class ScheduleKind(StrEnum):
+    BACKUP = "backup"
+    """Run a backup set (versioned backup or mirror)."""
+    VERIFY = "verify"
+    """Read back every copy of a volume and check its SHA-256 (D04.2)."""
+
+
+class CopyCheck(StrEnum):
+    """Result of reading back one stored copy (D04.2)."""
+
+    VERIFIED = "verified"
+    DAMAGED = "damaged"
+    MISSING = "missing"

@@ -247,5 +247,36 @@ CREATE INDEX operations_by_status ON operations (status, started_at);
 CREATE INDEX operation_items_by_operation ON operation_items (operation_id, status);
 """
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5)
+SCHEMA_V6 = """
+CREATE TABLE schedules (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('backup', 'verify')),
+    set_id TEXT REFERENCES backup_sets (id),
+    volume_id TEXT NOT NULL REFERENCES volumes (id),
+    period_seconds INTEGER NOT NULL CHECK (period_seconds >= 3600),
+    created_at INTEGER NOT NULL,
+    last_run_at INTEGER,
+    last_status TEXT,
+    CHECK ((kind = 'backup') = (set_id IS NOT NULL))
+) STRICT;
+
+CREATE TABLE verifications (
+    id INTEGER PRIMARY KEY,
+    volume_id TEXT NOT NULL REFERENCES volumes (id),
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER NOT NULL,
+    verified INTEGER NOT NULL CHECK (verified >= 0),
+    damaged INTEGER NOT NULL CHECK (damaged >= 0),
+    missing INTEGER NOT NULL CHECK (missing >= 0)
+) STRICT;
+"""
+
+MIGRATIONS: tuple[str, ...] = (
+    SCHEMA_V1,
+    SCHEMA_V2,
+    SCHEMA_V3,
+    SCHEMA_V4,
+    SCHEMA_V5,
+    SCHEMA_V6,
+)
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)
