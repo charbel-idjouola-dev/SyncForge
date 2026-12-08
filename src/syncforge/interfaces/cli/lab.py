@@ -8,10 +8,13 @@ Usage::
     uv run python -m syncforge.interfaces.cli.lab restore E:
     uv run python -m syncforge.interfaces.cli.lab history E:
     uv run python -m syncforge.interfaces.cli.lab scan E:
+    uv run python -m syncforge.interfaces.cli.lab backup C:\\Users\\me\\Documents E:
 
 ``list``, ``adopt``, ``history`` and ``scan`` never write on a drive. ``enroll`` and ``restore``
 write only in the ``.syncforge`` folder of one removable drive, after a typed
-confirmation. The lab keeps its own catalog (``lab-catalog.sqlite3``), separate
+confirmation. ``backup`` copies a folder of the computer to
+``SyncForge Backups\\<name>`` on a recognised removable drive (confirmation the
+first time). The lab keeps its own catalog (``lab-catalog.sqlite3``), separate
 from the future real catalog.
 """
 
@@ -33,14 +36,17 @@ from syncforge.application.volumes.enrollment import enroll_volume, read_manifes
 from syncforge.application.volumes.restoration import restore_identity
 from syncforge.domain.enums import IdentificationVerdict
 from syncforge.domain.identifiers import new_volume_id
+from syncforge.domain.paths import make_relative_path
 from syncforge.domain.volumes import (
     Identification,
     ManifestCorrupted,
     ManifestReading,
     VolumeObservation,
 )
+from syncforge.engines.backup import BackupEngine
 from syncforge.engines.scanner import Scanner
 from syncforge.engines.volume_identity import identify_volumes
+from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
 from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
@@ -296,6 +302,65 @@ def command_scan(lab: Lab, target: str) -> int:
     return OK
 
 
+def command_backup(lab: Lab, source_folder: str, target: str) -> int:
+    source_path = Path(source_folder)
+    if not source_path.is_dir():
+        lab.say(f"The source folder does not exist: {source_folder}")
+        return REFUSED
+    found = find(lab, target)
+    if found is None:
+        return REFUSED
+    probed, result = found
+    if not _writable_removable(lab, probed):
+        return REFUSED
+    if not result.writes_allowed or result.volume_id is None:
+        lab.say(f"Backup refused: the drive is not recognised (verdict {result.verdict}).")
+        return REFUSED
+    if source_path.resolve().is_relative_to(Path(probed.mount_point).resolve()):
+        lab.say("The source folder is on the destination drive: choose another folder.")
+        return REFUSED
+    name = source_path.resolve().name
+    catalog = SqliteBackupCatalog(lab.catalog)
+    backup_set = catalog.find_set(name)
+    if backup_set is None:
+        if not _confirmed(
+            lab,
+            f"New backup {name!r}: {source_path.resolve()} -> "
+            f"{probed.mount_point}SyncForge Backups\\{name}\n"
+            "Your source files are only read. Older versions are kept on the drive.",
+        ):
+            return FAILED
+        backup_set = catalog.create_set(
+            name,
+            source_root=str(source_path.resolve()),
+            destination_volume_id=result.volume_id,
+            destination_root=make_relative_path(f"SyncForge Backups/{name}"),
+            at=lab.now(),
+        )
+    elif backup_set.destination_volume_id != result.volume_id:
+        lab.say(f"The backup {name!r} belongs to another drive.")
+        return REFUSED
+    source = LocalVolumeAdapter(Path(backup_set.source_root), new_volume_id(), label=name)
+    engine = BackupEngine(catalog, clock=lab.now, file_system_name=probed.hints.file_system)
+    report = engine.run(backup_set, source, adapter_for(probed), result)
+    counts = ", ".join(
+        f"{status}: {report.count(status)}"
+        for status in sorted({item.status for item in report.items})
+    )
+    lab.say(f"Backup {report.status}. {counts or 'no file'}. {report.bytes_copied} bytes copied.")
+    if report.leftovers_removed:
+        lab.say(f"Removed {report.leftovers_removed} unfinished temporary file(s) of a past run.")
+    if report.note:
+        lab.say(report.note)
+    details = [item for item in report.items if item.status != "unchanged"]
+    for item in details[:SCAN_DETAILS_LIMIT]:
+        reason = f" - {item.reason}" if item.reason else ""
+        lab.say(f"  {item.status:<10} {item.path}{reason}")
+    if len(details) > SCAN_DETAILS_LIMIT:
+        lab.say(f"  ... and {len(details) - SCAN_DETAILS_LIMIT} more.")
+    return OK if report.status == "completed" else FAILED
+
+
 def default_probe() -> VolumeProbe:
     if sys.platform != "win32":
         raise SystemExit("The volume lab runs on Windows only.")
@@ -316,6 +381,9 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
         ("scan", "scan a recognised drive and show what changed"),
     ):
         commands.add_parser(name, help=text).add_argument("drive", help="for example E:")
+    backup = commands.add_parser("backup", help="back up a folder to a recognised drive")
+    backup.add_argument("source", help="folder of this computer")
+    backup.add_argument("drive", help="for example E:")
     args = parser.parse_args(argv)
     match args.command:
         case "list":
@@ -328,8 +396,10 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
             return command_restore(lab, args.drive)
         case "history":
             return command_history(lab, args.drive)
-        case _:
+        case "scan":
             return command_scan(lab, args.drive)
+        case _:
+            return command_backup(lab, args.source, args.drive)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
