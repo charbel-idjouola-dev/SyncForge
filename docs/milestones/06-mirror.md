@@ -59,3 +59,20 @@ renames, a separate yes for deletions.
 
 Two-way synchronisation and conflicts (milestone 06 b), scheduling and
 reconnection triggers (milestone 08), name transformations (D06.6).
+
+## Lab report (2026-12-08)
+
+Windows 11, source `C:\Users\…\Desktop\TestMiroir` (NTFS), destination the USB
+key `D:` (FAT32). The lab catalog was upgraded from schema v3 to v4 on the way.
+
+| Step | Observed |
+|---|---|
+| First mirror | plan shown first (3 new), then `YES`: 3 copied, 40 bytes |
+| Second run, nothing changed | 3 unchanged, 0 bytes copied |
+| `notes.txt` renamed, `budget.txt` moved to `Archives` | plan: 2 moved or renamed; run: `moved: 2`, **0 bytes copied** |
+| `Photos/plage.txt` deleted, answer other than `YES` | `kept`, the copy stays in the mirror |
+| Same run, `YES` | `trashed`: `SyncForge Trash/Photos/plage.syncforge-d20261208-182408.txt` |
+| `notes-2026.txt` modified | 1 modified, 21 bytes copied; old content (11 bytes) in `SyncForge Versions/notes-2026.syncforge-v20261208-181935.txt` |
+
+The old version keeps the time of its first backup (18:19 UTC), before the rename:
+the version is the same content, only its name changed.
