@@ -69,10 +69,18 @@ def decide(
             return plan(A.CONVERGED)
         return plan(A.CONFLICT, "changed differently on the computer and on the drive")
     if pc_change in ("new", "modified"):
-        note = "deleted on the drive, modified on the computer: kept" if key is None else None
+        note = (
+            "deleted on the drive, modified on the computer: kept"
+            if key_change == "deleted"
+            else None
+        )
         return plan(A.TO_KEY, note)
     if key_change in ("new", "modified"):
-        note = "deleted on the computer, modified on the drive: kept" if pc is None else None
+        note = (
+            "deleted on the computer, modified on the drive: kept"
+            if pc_change == "deleted"
+            else None
+        )
         return plan(A.TO_PC, note)
     if pc_change == "deleted":
         return plan(A.DELETE_ON_KEY)

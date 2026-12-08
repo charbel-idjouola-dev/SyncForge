@@ -43,3 +43,15 @@ def test_decide(
 def test_a_newer_date_never_wins_a_conflict() -> None:
     plan = decide(P, BASE, side("pc", mtime=10**18), side("key", mtime=1))
     assert plan.action is A.CONFLICT
+
+
+def test_notes_only_for_a_modification_against_a_deletion() -> None:
+    assert decide(P, None, side("pc"), None).note is None
+    assert decide(P, None, None, side("key")).note is None
+    assert decide(P, BASE, side("pc"), side("base")).note is None
+    assert decide(P, BASE, side("pc"), None).note == (
+        "deleted on the drive, modified on the computer: kept"
+    )
+    assert decide(P, BASE, None, side("key")).note == (
+        "deleted on the computer, modified on the drive: kept"
+    )
