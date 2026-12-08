@@ -114,6 +114,17 @@ class BackupItemStatus(StrEnum):
     UNSTABLE = "unstable"
     ERROR = "error"
     KEPT = "kept"
+    MOVED = "moved"
+    TRASHED = "trashed"
+
+
+class SetPolicy(StrEnum):
+    """What a destination keeps for a source folder (D02.7)."""
+
+    VERSIONED = "versioned"
+    """Versioned backup: deletions on the source never reach the destination."""
+    MIRROR = "mirror"
+    """Mirror: the destination follows the source; deletions go to the trash after a yes."""
 
 
 class SpaceLevel(StrEnum):

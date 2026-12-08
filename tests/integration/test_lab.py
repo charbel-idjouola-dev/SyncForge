@@ -292,3 +292,51 @@ def test_cleanup_refusals(lab: Session, tmp_path: Path) -> None:
     assert "not recognised" in lab.output
     fixed = drive(tmp_path / "C", kind=DriveType.FIXED)
     assert lab("cleanup", fixed.mount_point, probe=FakeProbe(fixed)) == REFUSED
+
+
+def test_mirror_command(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    source = tmp_path / "Work"
+    source.mkdir()
+    (source / "a.txt").write_bytes(b"alpha")
+    (source / "b.txt").write_bytes(b"beta")
+    lab.answer = "no"
+    assert lab("mirror", str(source), key.mount_point, probe=probe) == FAILED
+    assert "Plan: 2 new" in lab.output
+    lab.answer = "YES"
+    assert lab("mirror", str(source), key.mount_point, probe=probe) == OK
+    assert "Mirror completed. copied: 2." in lab.output
+    base = tmp_path / "D" / "SyncForge Mirrors" / "Work"
+
+    (source / "a.txt").rename(source / "renamed.txt")
+    (source / "b.txt").unlink()
+    lab.answer = "no"
+    assert lab("mirror", str(source), key.mount_point, probe=probe) == OK
+    assert "1 moved or renamed, 1 deleted from the computer" in lab.output
+    assert "move       a.txt -> renamed.txt" in lab.output
+    assert "stay in the mirror" in lab.output
+    assert (base / "renamed.txt").read_bytes() == b"alpha"
+    assert (base / "b.txt").read_bytes() == b"beta"
+
+    lab.answer = "YES"
+    assert lab("mirror", str(source), key.mount_point, probe=probe) == OK
+    assert "trashed" in lab.output
+    assert not (base / "b.txt").exists()
+    assert [f.read_bytes() for f in (base / "SyncForge Trash").iterdir()] == [b"beta"]
+    assert lab("mirror", str(source), key.mount_point, probe=probe) == OK
+    assert "Plan: 0 new, 0 modified, 0 moved or renamed, 0 deleted" in lab.output
+
+
+def test_mirror_and_backup_names_do_not_mix(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    source = tmp_path / "Work"
+    source.mkdir()
+    (source / "a.txt").write_bytes(b"alpha")
+    assert lab("backup", str(source), key.mount_point, probe=probe) == OK
+    assert lab("mirror", str(source), key.mount_point, probe=probe) == OK
+    assert (tmp_path / "D" / "SyncForge Backups" / "Work" / "a.txt").is_file()
+    assert (tmp_path / "D" / "SyncForge Mirrors" / "Work" / "a.txt").is_file()

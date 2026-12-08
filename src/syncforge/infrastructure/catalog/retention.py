@@ -1,4 +1,8 @@
-"""SQLite implementation of ``RetentionCatalog``, plus version protection (D03.5)."""
+"""SQLite implementation of ``RetentionCatalog``, plus version protection (D03.5).
+
+A copy moved to a mirror's trash (``retired_at`` set) is never current, and its
+age counts from the moment it was put in the trash (D02-b).
+"""
 
 import sqlite3
 from datetime import datetime
@@ -16,8 +20,9 @@ _CURRENT = (
     " ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)"
 )
 _SELECT = (
-    "SELECT c.id, v.file_id, v.id, c.path, v.size_bytes, v.sha256, v.created_at,"
-    f" v.id = {_CURRENT}, p.version_id IS NOT NULL"
+    "SELECT c.id, v.file_id, v.id, c.path, v.size_bytes, v.sha256,"
+    " COALESCE(c.retired_at, v.created_at),"
+    f" c.retired_at IS NULL AND v.id = {_CURRENT}, p.version_id IS NOT NULL"
     " FROM stored_copies c JOIN file_versions v ON v.id = c.version_id"
     " LEFT JOIN protected_versions p ON p.version_id = v.id"
     " WHERE c.volume_id = ? AND c.status = 'available'"

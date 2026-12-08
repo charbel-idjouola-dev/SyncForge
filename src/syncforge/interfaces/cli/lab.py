@@ -9,6 +9,7 @@ Usage::
     uv run python -m syncforge.interfaces.cli.lab history E:
     uv run python -m syncforge.interfaces.cli.lab scan E:
     uv run python -m syncforge.interfaces.cli.lab backup C:\\Users\\me\\Documents E:
+    uv run python -m syncforge.interfaces.cli.lab mirror C:\\Users\\me\\Documents E:
     uv run python -m syncforge.interfaces.cli.lab versions Documents report.pdf
     uv run python -m syncforge.interfaces.cli.lab protect Documents report.pdf 1
     uv run python -m syncforge.interfaces.cli.lab unprotect Documents report.pdf 1
@@ -18,7 +19,9 @@ Usage::
 write only in the ``.syncforge`` folder of one removable drive, after a typed
 confirmation. ``backup`` copies a folder of the computer to
 ``SyncForge Backups\\<name>`` on a recognised removable drive (confirmation the
-first time). ``versions``, ``protect`` and ``unprotect`` only touch the catalog.
+first time). ``mirror`` makes a drive follow a folder (``SyncForge Mirrors\\<name>``):
+moves are reproduced by renames, deletions go to ``SyncForge Trash`` after a yes.
+``versions``, ``protect`` and ``unprotect`` only touch the catalog.
 ``cleanup`` deletes old versions allowed by the retention rules, after a typed
 confirmation; ``--as-of`` judges the rules at another date, to try them.
 The lab keeps its own catalog (``lab-catalog.sqlite3``), separate
@@ -41,7 +44,7 @@ from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeP
 from syncforge.application.volumes.adoption import adopt_volume
 from syncforge.application.volumes.enrollment import enroll_volume, read_manifest
 from syncforge.application.volumes.restoration import restore_identity
-from syncforge.domain.enums import IdentificationVerdict
+from syncforge.domain.enums import IdentificationVerdict, SetPolicy
 from syncforge.domain.identifiers import new_volume_id
 from syncforge.domain.paths import RelativePath, make_relative_path
 from syncforge.domain.retention import StoredVersion, judge, plan_cleanup, space_level
@@ -53,6 +56,7 @@ from syncforge.domain.volumes import (
 )
 from syncforge.engines.backup import BackupEngine
 from syncforge.engines.cleanup import CleanupEngine
+from syncforge.engines.mirror import MirrorPlan, plan_mirror
 from syncforge.engines.scanner import Scanner
 from syncforge.engines.volume_identity import identify_volumes
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
@@ -313,6 +317,34 @@ def command_scan(lab: Lab, target: str) -> int:
 
 
 def command_backup(lab: Lab, source_folder: str, target: str) -> int:
+    return _run_set(lab, source_folder, target, SetPolicy.VERSIONED)
+
+
+def command_mirror(lab: Lab, source_folder: str, target: str) -> int:
+    return _run_set(lab, source_folder, target, SetPolicy.MIRROR)
+
+
+def _say_plan(lab: Lab, plan: MirrorPlan) -> None:
+    lab.say(
+        f"Plan: {len(plan.new)} new, {len(plan.modified)} modified, {len(plan.moves)} moved or"
+        f" renamed, {len(plan.deletions)} deleted from the computer, {plan.unchanged} unchanged."
+    )
+    lines = (
+        [f"  new        {path}" for path in plan.new]
+        + [f"  modified   {path}" for path in plan.modified]
+        + [f"  move       {old} -> {new}" for old, new in plan.moves]
+        + [f"  deleted    {path}" for path in plan.deletions]
+        + [f"  unreadable {path} - {reason}" for path, reason in plan.unreadable]
+    )
+    for line in lines[:SCAN_DETAILS_LIMIT]:
+        lab.say(line)
+    if len(lines) > SCAN_DETAILS_LIMIT:
+        lab.say(f"  ... and {len(lines) - SCAN_DETAILS_LIMIT} more.")
+
+
+def _run_set(lab: Lab, source_folder: str, target: str, policy: SetPolicy) -> int:
+    mirror = policy is SetPolicy.MIRROR
+    what = "Mirror" if mirror else "Backup"
     source_path = Path(source_folder)
     if not source_path.is_dir():
         lab.say(f"The source folder does not exist: {source_folder}")
@@ -324,40 +356,78 @@ def command_backup(lab: Lab, source_folder: str, target: str) -> int:
     if not _writable_removable(lab, probed):
         return REFUSED
     if not result.writes_allowed or result.volume_id is None:
-        lab.say(f"Backup refused: the drive is not recognised (verdict {result.verdict}).")
+        lab.say(f"{what} refused: the drive is not recognised (verdict {result.verdict}).")
         return REFUSED
     if source_path.resolve().is_relative_to(Path(probed.mount_point).resolve()):
         lab.say("The source folder is on the destination drive: choose another folder.")
         return REFUSED
-    name = source_path.resolve().name
+    folder = source_path.resolve().name
+    name = f"{folder} mirror" if mirror else folder
+    top = "SyncForge Mirrors" if mirror else "SyncForge Backups"
     catalog = SqliteBackupCatalog(lab.catalog)
     backup_set = catalog.find_set(name)
+    if backup_set is not None and backup_set.policy is not policy:
+        lab.say(f"The name {name!r} is already used by a {backup_set.policy} set.")
+        return REFUSED
+    if backup_set is not None and backup_set.destination_volume_id != result.volume_id:
+        lab.say(f"{name!r} belongs to another drive.")
+        return REFUSED
+    source_root = Path(backup_set.source_root) if backup_set else source_path.resolve()
+    source = LocalVolumeAdapter(source_root, new_volume_id(), label=folder)
+    plan: MirrorPlan | None = None
+    if mirror:
+        tracked = catalog.tracked_files(backup_set.id) if backup_set else {}
+        plan = plan_mirror(source, tracked)
+        _say_plan(lab, plan)
     if backup_set is None:
-        if not _confirmed(
-            lab,
-            f"New backup {name!r}: {source_path.resolve()} -> "
-            f"{probed.mount_point}SyncForge Backups\\{name}\n"
-            "Your source files are only read. Older versions are kept on the drive.",
-        ):
+        if mirror:
+            text = (
+                f"New mirror {name!r}: {source_root} -> {probed.mount_point}{top}\\{folder}\n"
+                "The drive will follow this folder. Your source files are only read.\n"
+                "Older versions and deleted files are kept on the drive, never erased."
+            )
+        else:
+            text = (
+                f"New backup {name!r}: {source_root} -> {probed.mount_point}{top}\\{folder}\n"
+                "Your source files are only read. Older versions are kept on the drive."
+            )
+        if not _confirmed(lab, text):
             return FAILED
         backup_set = catalog.create_set(
             name,
-            source_root=str(source_path.resolve()),
+            source_root=str(source_root),
             destination_volume_id=result.volume_id,
-            destination_root=make_relative_path(f"SyncForge Backups/{name}"),
+            destination_root=make_relative_path(f"{top}/{folder}"),
             at=lab.now(),
+            policy=policy,
         )
-    elif backup_set.destination_volume_id != result.volume_id:
-        lab.say(f"The backup {name!r} belongs to another drive.")
-        return REFUSED
-    source = LocalVolumeAdapter(Path(backup_set.source_root), new_volume_id(), label=name)
+    trash: list[RelativePath] = []
+    if plan is not None and plan.deletions:
+        lab.say(f"{len(plan.deletions)} file(s) were deleted from the computer.")
+        if (
+            lab.confirm(
+                "Type YES to move their copies to SyncForge Trash on the drive"
+                " (anything else keeps them): "
+            ).strip()
+            == "YES"
+        ):
+            trash = plan.deletions
+        else:
+            lab.say("Their copies stay in the mirror; you will be asked again next time.")
     engine = BackupEngine(catalog, clock=lab.now, file_system_name=probed.hints.file_system)
-    report = engine.run(backup_set, source, adapter_for(probed), result)
+    report = engine.run(
+        backup_set,
+        source,
+        adapter_for(probed),
+        result,
+        moves=plan.moves if plan is not None else (),
+        trash=trash,
+    )
     counts = ", ".join(
         f"{status}: {report.count(status)}"
         for status in sorted({item.status for item in report.items})
     )
-    lab.say(f"Backup {report.status}. {counts or 'no file'}. {report.bytes_copied} bytes copied.")
+    lab.say(f"{what} {report.status}. {counts or 'no file'}. {report.bytes_copied} bytes copied.")
     if report.leftovers_removed:
         lab.say(f"Removed {report.leftovers_removed} unfinished temporary file(s) of a past run.")
     if report.note:
@@ -521,6 +591,9 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
     backup = commands.add_parser("backup", help="back up a folder to a recognised drive")
     backup.add_argument("source", help="folder of this computer")
     backup.add_argument("drive", help="for example E:")
+    mirror = commands.add_parser("mirror", help="mirror a folder to a recognised drive")
+    mirror.add_argument("source", help="folder of this computer")
+    mirror.add_argument("drive", help="for example E:")
     versions = commands.add_parser("versions", help="list the versions of a backed-up file")
     versions.add_argument("backup", help="backup name, for example Documents")
     versions.add_argument("file", help="file inside the backup, for example Docs\\report.pdf")
@@ -549,6 +622,8 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
             return command_scan(lab, args.drive)
         case "backup":
             return command_backup(lab, args.source, args.drive)
+        case "mirror":
+            return command_mirror(lab, args.source, args.drive)
         case "versions":
             return command_versions(lab, args.backup, args.file)
         case "protect" | "unprotect":

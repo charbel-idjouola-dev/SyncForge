@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from syncforge.domain.enums import BackupItemStatus
+from syncforge.domain.enums import BackupItemStatus, SetPolicy
 from syncforge.domain.errors import InvalidEntityStateError
 from syncforge.domain.identifiers import BackupSetId, FileId, FileVersionId, VolumeId
 from syncforge.domain.paths import RelativePath
@@ -19,6 +19,7 @@ class BackupSet:
     destination_volume_id: VolumeId
     destination_root: RelativePath
     created_at: datetime
+    policy: SetPolicy = SetPolicy.VERSIONED
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -66,3 +67,16 @@ class BackedUpFile:
     superseded_copy: tuple[RelativePath, RelativePath] | None
     """(old path, new path in the versions folder) of the copy moved aside."""
     bytes_copied: int
+
+
+@dataclass(frozen=True, slots=True)
+class MovedFile:
+    """A tracked file found under another path of the source, with the same content."""
+
+    file_id: FileId
+    old_path: RelativePath
+    new_path: RelativePath
+    old_copy: RelativePath
+    new_copy: RelativePath
+    size_bytes: int
+    modified_time_ns: int | None

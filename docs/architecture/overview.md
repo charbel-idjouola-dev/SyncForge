@@ -104,6 +104,16 @@ See `docs/milestones/04-backup.md` for the protocol and the lab report.
 
 See `docs/milestones/05-retention.md`.
 
+## One-way mirror (milestone 06)
+
+- **Planner** (`engines/mirror.py`): compares the source with the last recorded
+  state; new, modified, certain moves (unique content match), deletions.
+- **Engine**: the backup engine with two mirror-only steps, both checked again
+  before acting: certain moves reproduced by a rename on the drive, confirmed
+  deletions moved to `SyncForge Trash` (never erased).
+
+See `docs/milestones/06-mirror.md`.
+
 ## Contract tests
 
 `tests/contracts/test_filesystem_contract.py` only uses the `VolumeAdapter`

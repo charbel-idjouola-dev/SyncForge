@@ -11,8 +11,8 @@ Contract (see docs/milestones/04-backup.md):
 """
 
 import hashlib
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterator, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
@@ -26,9 +26,15 @@ from syncforge.application.ports.backups import BackupCatalog
 from syncforge.application.ports.filesystem import FileSystem, VolumeAdapter
 from syncforge.application.tasks.protocols import CancellationToken
 from syncforge.application.volumes.manifest_codec import MANIFEST_DIRECTORY
-from syncforge.domain.backups import BackedUpFile, BackupItem, BackupSet, TrackedFile
+from syncforge.domain.backups import (
+    BackedUpFile,
+    BackupItem,
+    BackupSet,
+    MovedFile,
+    TrackedFile,
+)
 from syncforge.domain.entities import FileEntry
-from syncforge.domain.enums import BackupItemStatus, FileKind, OperationStatus
+from syncforge.domain.enums import BackupItemStatus, FileKind, OperationStatus, SetPolicy
 from syncforge.domain.identifiers import OperationId, new_file_id, new_file_version_id
 from syncforge.domain.paths import ROOT, RelativePath, make_relative_path, parent_of
 from syncforge.domain.volumes import Identification
@@ -36,21 +42,32 @@ from syncforge.domain.volumes import Identification
 BLOCK_SIZE = 1024 * 1024
 PART_SUFFIX = ".syncforge-part"
 VERSIONS_FOLDER = "SyncForge Versions"
+TRASH_FOLDER = "SyncForge Trash"
 FAT32_MAX_FILE_BYTES = 4 * 1024**3 - 1
 FREE_SPACE_RESERVE_BYTES = 64 * 1024**2
 S = BackupItemStatus
 
 
-def version_path(path: RelativePath, at: datetime, attempt: int = 1) -> RelativePath:
-    """Name of an older version: ``name.syncforge-vYYYYMMDD-HHMMSS[-n].ext`` (UTC)."""
+def version_path(
+    path: RelativePath,
+    at: datetime,
+    attempt: int = 1,
+    *,
+    folder: str = VERSIONS_FOLDER,
+    marker: str = "v",
+) -> RelativePath:
+    """Name of an older version: ``name.syncforge-vYYYYMMDD-HHMMSS[-n].ext`` (UTC).
+
+    Copies put in a mirror's trash use ``folder=TRASH_FOLDER, marker="d"`` (deleted).
+    """
     stamp = at.astimezone(UTC).strftime("%Y%m%d-%H%M%S")
     if attempt > 1:
         stamp += f"-{attempt}"
     pure = PurePosixPath(path)
     suffix = pure.suffix if pure.stem else ""
     stem = pure.stem if pure.stem else pure.name
-    name = f"{stem}.syncforge-v{stamp}{suffix}"
-    return make_relative_path(str(PurePosixPath(VERSIONS_FOLDER, pure.parent, name)))
+    name = f"{stem}.syncforge-{marker}{stamp}{suffix}"
+    return make_relative_path(str(PurePosixPath(folder, pure.parent, name)))
 
 
 def _join(root: RelativePath, path: RelativePath) -> RelativePath:
@@ -116,7 +133,19 @@ class BackupEngine:
         source: FileSystem,
         destination: VolumeAdapter,
         identification: Identification,
+        *,
+        moves: Sequence[tuple[RelativePath, RelativePath]] = (),
+        trash: Collection[RelativePath] = (),
     ) -> BackupReport:
+        """Run one backup.
+
+        For a mirror (D02-a, D02-b), ``moves`` lists ``(old, new)`` source paths to
+        reproduce by a rename on the destination, and ``trash`` the paths missing
+        from the source whose deletion a person confirmed: their copies go to the
+        trash folder. Both are checked again just before acting (D07.2).
+        """
+        if (moves or trash) and backup_set.policy is not SetPolicy.MIRROR:
+            raise InvalidOperationError("Moves and deletions only apply to a mirror.")
         if not identification.writes_allowed or (
             identification.volume_id != backup_set.destination_volume_id
         ):
@@ -128,7 +157,7 @@ class BackupEngine:
         self._root = backup_set.destination_root
         report = BackupReport(operation_id)
         try:
-            self._run(backup_set, source, destination, report)
+            self._run(backup_set, source, destination, report, moves, trash)
         except SyncForgeError as error:
             report.status = OperationStatus.FAILED
             report.note = f"Stopped: {error.message}"
@@ -145,11 +174,20 @@ class BackupEngine:
         source: FileSystem,
         destination: VolumeAdapter,
         report: BackupReport,
+        moves: Sequence[tuple[RelativePath, RelativePath]],
+        trash: Collection[RelativePath],
     ) -> None:
         root = backup_set.destination_root
         self._ensure_directory(destination, root)
         report.leftovers_removed = self._remove_leftovers(destination, root)
-        tracked = self._catalog.tracked_files(backup_set.id)
+        tracked = dict(self._catalog.tracked_files(backup_set.id))
+        moved: set[RelativePath] = set()
+        for old, new in moves:
+            item = self._move_one(old, new, tracked, source, destination)
+            if item is not None:
+                report.items.append(item)
+                if item.status is S.MOVED:
+                    moved.add(new)
         seen: set[RelativePath] = set()
         for entry in self._walk(source, ROOT, report):
             if self._cancellation.is_cancellation_requested:
@@ -157,9 +195,14 @@ class BackupEngine:
                 report.note = "Cancelled between two files; no partial file was left."
                 return
             seen.add(entry.path)
+            if entry.path in moved:
+                continue  # reproduced by a rename, its content verified just now
             item = self._backup_one(entry, tracked.get(entry.path), source, destination, root)
             report.items.append(item)
         for path in sorted(set(tracked) - seen, key=str):
+            if path in trash:
+                report.items.append(self._trash_one(tracked[path], destination))
+                continue
             kept = BackupItem(path, S.KEPT, reason="Missing from the source; the copy is kept.")
             self._catalog.record_item(report.operation_id, kept)
             report.items.append(kept)
@@ -244,6 +287,91 @@ class BackupEngine:
             item = BackupItem(entry.path, S.ERROR, reason=error.message)
         self._catalog.record_item(operation, item)
         return item
+
+    # ----- Mirror: moves and confirmed deletions ------------------------------------
+
+    def _move_one(
+        self,
+        old: RelativePath,
+        new: RelativePath,
+        tracked: dict[RelativePath, TrackedFile],
+        source: FileSystem,
+        destination: VolumeAdapter,
+    ) -> BackupItem | None:
+        """Reproduce a certain move by a rename on the destination (D07-b).
+
+        Returns ``None`` when the move is no longer certain: the normal copy and
+        the deletion proposal then take over, nothing is lost.
+        """
+        known = tracked.get(old)
+        old_copy, new_copy = _join(self._root, old), _join(self._root, new)
+        if known is None or new in tracked or known.copy_path != old_copy:
+            return None
+        try:
+            entry = source.stat(new)
+            if self._exists(source, old) or entry.size_bytes != known.source_size_bytes:
+                return None
+            if self._hash(source, new) != known.sha256 or self._exists(destination, new_copy):
+                return None
+            if not self._exists(destination, old_copy):
+                return None
+            self._ensure_directory(destination, parent_of(new_copy))
+            destination.replace(old_copy, new_copy)
+            move = MovedFile(
+                known.file_id,
+                old,
+                new,
+                old_copy,
+                new_copy,
+                entry.size_bytes,
+                entry.modified_time_ns,
+            )
+            self._catalog.record_move(self._operation_id, move)
+        except SyncForgeError as error:
+            item = BackupItem(
+                new, S.ERROR, reason=f"Move from {old} not reproduced: {error.message}"
+            )
+            self._catalog.record_item(self._operation_id, item)
+            return item
+        del tracked[old]
+        tracked[new] = replace(
+            known,
+            source_path=new,
+            source_size_bytes=entry.size_bytes,
+            source_modified_time_ns=entry.modified_time_ns,
+            copy_path=new_copy,
+        )
+        return BackupItem(new, S.MOVED, reason=f"from {old}")
+
+    def _trash_one(self, known: TrackedFile, destination: VolumeAdapter) -> BackupItem:
+        """Move the copy of a file deleted from the source to the trash (D02-b)."""
+        path = known.source_path
+        copy = _join(self._root, path)
+        try:
+            if known.copy_path != copy or not self._exists(destination, copy):
+                raise InvalidOperationError("Its copy is not where the catalog expects it.")
+            if self._hash(destination, copy) != known.sha256:
+                raise InvalidOperationError("Its copy on the drive has another content.")
+            stamp = self._clock()
+            attempt = 1
+            while True:
+                aside = _join(
+                    self._root,
+                    version_path(path, stamp, attempt, folder=TRASH_FOLDER, marker="d"),
+                )
+                if not self._exists(destination, aside):
+                    break
+                attempt += 1
+            self._ensure_directory(destination, parent_of(aside))
+            destination.replace(copy, aside)
+            self._catalog.record_trashed(
+                self._operation_id, path, copy=copy, trash_copy=aside, at=stamp
+            )
+        except SyncForgeError as error:
+            item = BackupItem(path, S.ERROR, reason=f"Not moved to the trash: {error.message}")
+            self._catalog.record_item(self._operation_id, item)
+            return item
+        return BackupItem(path, S.TRASHED, reason=f"moved to {aside}")
 
     def _check_fits(self, entry: FileEntry, destination: VolumeAdapter) -> None:
         if self._file_system == "fat32" and entry.size_bytes > FAT32_MAX_FILE_BYTES:
