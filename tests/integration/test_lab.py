@@ -3,7 +3,7 @@
 import io
 import sqlite3
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -46,6 +46,7 @@ class Session:
         self.catalog = catalog
         self.answer = "YES"
         self.output = ""
+        self.now = datetime(2026, 12, 8, tzinfo=UTC)
 
     def __call__(self, *argv: str, probe: FakeProbe) -> int:
         out = io.StringIO()
@@ -54,7 +55,7 @@ class Session:
             self.catalog,
             out,
             lambda _: self.answer,
-            lambda: datetime(2026, 12, 8, tzinfo=UTC),
+            lambda: self.now,
         )
         code = run(lab, list(argv))
         self.output = out.getvalue()
@@ -233,3 +234,61 @@ def test_backup_refusals(lab: Session, tmp_path: Path) -> None:
     inside.mkdir()
     assert lab("backup", str(inside), key.mount_point, probe=probe) == REFUSED
     assert "on the destination drive" in lab.output
+
+
+def test_versions_protect_and_cleanup(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    source = tmp_path / "Docs"
+    source.mkdir()
+    report = source / "report.txt"
+    for hour, text in enumerate((b"version 1", b"version 2", b"version 3")):
+        lab.now = datetime(2026, 12, 8, 10 + hour, tzinfo=UTC)
+        report.write_bytes(text)
+        assert lab("backup", str(source), key.mount_point, probe=probe) == OK
+    assert lab("versions", "Docs", "report.txt", probe=probe) == OK
+    lines = lab.output.splitlines()
+    assert len(lines) == 3
+    assert "recent" in lines[0]
+    assert "current" in lines[2]
+
+    assert lab("versions", "Nope", "report.txt", probe=probe) == REFUSED
+    assert "backups: Docs" in lab.output
+    assert lab("versions", "Docs", "other.txt", probe=probe) == REFUSED
+    assert lab("protect", "Docs", "report.txt", "9", probe=probe) == REFUSED
+    assert lab("protect", "Docs", "report.txt", "1", probe=probe) == OK
+    assert "Version 1 protected." in lab.output
+    assert lab("versions", "Docs", "report.txt", probe=probe) == OK
+    assert "protected" in lab.output.splitlines()[0]
+
+    assert lab("cleanup", key.mount_point, probe=probe) == OK
+    assert "Nothing can be deleted" in lab.output
+    lab.answer = "no"
+    assert lab("cleanup", key.mount_point, "--as-of", "2026-12-20", probe=probe) == FAILED
+    assert "as if today were 2026-12-20" in lab.output
+    versions = tmp_path / "D" / "SyncForge Backups" / "Docs" / "SyncForge Versions"
+    assert len(list(versions.iterdir())) == 2
+    lab.answer = "YES"
+    assert lab("cleanup", key.mount_point, "--as-of", "2026-12-20", probe=probe) == OK
+    assert "Deleted 1 old version(s)" in lab.output
+    assert [f.read_bytes() for f in versions.iterdir()] == [b"version 1"]
+    assert (tmp_path / "D" / "SyncForge Backups" / "Docs" / "report.txt").read_bytes() == (
+        b"version 3"
+    )
+
+    assert lab("unprotect", "Docs", "report.txt", "1", probe=probe) == OK
+    lab.now += timedelta(days=1)
+    assert lab("cleanup", key.mount_point, "--as-of", "2028-01-01", probe=probe) == OK
+    assert list(versions.iterdir()) == []
+    assert lab("versions", "Docs", "report.txt", probe=probe) == OK
+    assert len(lab.output.splitlines()) == 1
+
+
+def test_cleanup_refusals(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    assert lab("cleanup", key.mount_point, probe=probe) == REFUSED
+    assert "not recognised" in lab.output
+    fixed = drive(tmp_path / "C", kind=DriveType.FIXED)
+    assert lab("cleanup", fixed.mount_point, probe=FakeProbe(fixed)) == REFUSED
