@@ -175,3 +175,22 @@ def test_damaged_manifest_blocks_writes(lab: Session, tmp_path: Path) -> None:
     assert "verdict: corrupted" in lab.output
     assert "writes allowed: no" in lab.output
     assert lab("restore", key.mount_point, probe=FakeProbe(key)) == REFUSED
+
+
+def test_scan_commands(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    assert lab("scan", key.mount_point, probe=probe) == REFUSED
+    assert "not recognised" in lab.output
+    lab("enroll", key.mount_point, probe=probe)
+    (tmp_path / "D" / "Photos").mkdir()
+    (tmp_path / "D" / "Photos" / "a.jpg").write_bytes(b"photo")
+    (tmp_path / "D" / "notes.txt").write_bytes(b"notes")
+    assert lab("scan", key.mount_point, probe=probe) == OK
+    assert "Scan completed. new: 2." in lab.output
+    assert ".syncforge" not in lab.output
+    (tmp_path / "D" / "Photos" / "a.jpg").rename(tmp_path / "D" / "a.jpg")
+    (tmp_path / "D" / "notes.txt").unlink()
+    assert lab("scan", key.mount_point, probe=probe) == OK
+    assert "moved      a.jpg (from Photos/a.jpg)" in lab.output
+    assert "missing    notes.txt" in lab.output

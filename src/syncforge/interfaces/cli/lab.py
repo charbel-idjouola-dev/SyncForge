@@ -7,8 +7,9 @@ Usage::
     uv run python -m syncforge.interfaces.cli.lab adopt E:
     uv run python -m syncforge.interfaces.cli.lab restore E:
     uv run python -m syncforge.interfaces.cli.lab history E:
+    uv run python -m syncforge.interfaces.cli.lab scan E:
 
-``list``, ``adopt`` and ``history`` never write on a drive. ``enroll`` and ``restore``
+``list``, ``adopt``, ``history`` and ``scan`` never write on a drive. ``enroll`` and ``restore``
 write only in the ``.syncforge`` folder of one removable drive, after a typed
 confirmation. The lab keeps its own catalog (``lab-catalog.sqlite3``), separate
 from the future real catalog.
@@ -38,8 +39,10 @@ from syncforge.domain.volumes import (
     ManifestReading,
     VolumeObservation,
 )
+from syncforge.engines.scanner import Scanner
 from syncforge.engines.volume_identity import identify_volumes
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
+from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
 
@@ -263,6 +266,36 @@ def command_history(lab: Lab, target: str) -> int:
     return OK
 
 
+SCAN_DETAILS_LIMIT = 30
+
+
+def command_scan(lab: Lab, target: str) -> int:
+    found = find(lab, target)
+    if found is None:
+        return REFUSED
+    probed, result = found
+    if not result.writes_allowed or result.volume_id is None:
+        lab.say(f"Scan refused: the drive is not recognised (verdict {result.verdict}).")
+        return REFUSED
+    catalog = SqliteScanCatalog(lab.catalog)
+    try:
+        report = Scanner(adapter_for(probed), catalog, clock=lab.now).scan(result.volume_id)
+    except SyncForgeError as error:
+        lab.say(f"Scan failed: {error.message}")
+        return FAILED
+    counts = ", ".join(f"{verdict}: {count}" for verdict, count in sorted(report.counts.items()))
+    lab.say(f"Scan {report.status}. {counts or 'no file'}.")
+    lab.say(f"Hashed {report.bytes_hashed} bytes; reused {report.hashes_reused} hash(es).")
+    changes = [o for o in catalog.observations(report.scan_id) if o.verdict != "unchanged"]
+    for observation in changes[:SCAN_DETAILS_LIMIT]:
+        origin = f" (from {observation.moved_from})" if observation.moved_from else ""
+        note = f" - {observation.note}" if observation.note else ""
+        lab.say(f"  {observation.verdict:<10} {observation.path}{origin}{note}")
+    if len(changes) > SCAN_DETAILS_LIMIT:
+        lab.say(f"  ... and {len(changes) - SCAN_DETAILS_LIMIT} more.")
+    return OK
+
+
 def default_probe() -> VolumeProbe:
     if sys.platform != "win32":
         raise SystemExit("The volume lab runs on Windows only.")
@@ -280,6 +313,7 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
         ("adopt", "add a drive prepared elsewhere to this catalog"),
         ("restore", "give a drive whose manifest was deleted its identity back"),
         ("history", "show the history of a drive"),
+        ("scan", "scan a recognised drive and show what changed"),
     ):
         commands.add_parser(name, help=text).add_argument("drive", help="for example E:")
     args = parser.parse_args(argv)
@@ -292,8 +326,10 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
             return command_adopt(lab, args.drive)
         case "restore":
             return command_restore(lab, args.drive)
-        case _:
+        case "history":
             return command_history(lab, args.drive)
+        case _:
+            return command_scan(lab, args.drive)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
