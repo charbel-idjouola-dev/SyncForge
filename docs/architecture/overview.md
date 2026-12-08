@@ -46,8 +46,24 @@ physical disk.
   drive, a failed read or write and a corrupted read. A refused or interrupted
   operation never leaves a partial change. For automated tests only.
 
+## Volume identity (milestone 02)
+
+- **Manifest** (`application/volumes/manifest_codec.py`): `.syncforge/volume.json`,
+  public JSON format protected by a SHA-256 checksum.
+- **Identification** (`engines/volume_identity.py`): pure rules combining the
+  manifest and system hints (serial number, file system, capacity) into a verdict,
+  a confidence level and a state. Only a recognised volume may receive writes.
+- **Enrolment** (`application/volumes/enrollment.py`): writes, reads back and
+  checks the manifest; never overwrites an existing one.
+- **Local adapter** (`infrastructure/platform/common/local_volume.py`): real files,
+  atomic writes, links never followed.
+- **Windows probe** (`infrastructure/platform/windows/probe.py`): Win32 API through
+  `ctypes`, no extra dependency.
+- **Lab** (`interfaces/cli/lab.py`): `list` and `enroll` on real drives.
+
+See `docs/milestones/02-volume-identity.md` for the rules and the lab report.
+
 ## Contract tests
 
 `tests/contracts/test_filesystem_contract.py` only uses the `VolumeAdapter`
-contract. The same suite will run against the real Windows adapters (milestone 02)
-by adding them to the `volume` fixture.
+contract and runs against both the in-memory fake and the local adapter.

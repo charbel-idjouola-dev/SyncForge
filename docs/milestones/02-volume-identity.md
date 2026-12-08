@@ -86,3 +86,35 @@ detected as soon as both are connected together.
 - The contract tests pass against the fake and the local adapters.
 - The Windows probe runs on the hosted Windows CI.
 - The USB key lab is passed and recorded.
+
+## Lab report (2026-12-08)
+
+Windows 11, Python 3.14.8, one blank USB key: `D:`, FAT32, 4.0 GB, serial
+`C052-0E64`. The system drive `C:` (NTFS) was probed but never prepared.
+
+| Step | Expected | Observed |
+|---|---|---|
+| Key never prepared | new volume, writes refused | new volume, writes refused |
+| Confirmation typed `yes` (lower case) | nothing written | "Cancelled. Nothing was written." |
+| Enrolment with `YES` | manifest written and verified | identity `44319bfd-…` |
+| Listing after enrolment | recognized, high, writes allowed | recognized, high, writes allowed |
+| Unplugged, plugged into another port (hub) | recognized | recognized |
+| Label renamed to `IAMRENAMED` | recognized, new label shown | recognized, new label shown |
+| Manifest edited by hand (`FAT32` -> `FAT16`) | corrupted, writes refused | corrupted ("Checksum mismatch."), writes refused |
+| Enrolment over the damaged manifest | refused | "Refused: This volume already has a SyncForge manifest." |
+| Manifest deleted | hints match, candidate `44319bfd-…`, writes refused | hints match, candidate `44319bfd-…`, writes refused |
+| Enrolment again | new identity, recognized | identity `c719eda0-…`, recognized |
+| `C:` throughout | never prepared, writes refused | never prepared, writes refused |
+
+The drive letter stayed `D:` during the lab; letter changes are covered by the
+automated tests (the letter is never part of the decision).
+
+### Follow-up found by the lab
+
+After a manifest is deleted, the lab can only give the key a **new** identity.
+The product must instead offer, after human confirmation, to **restore the
+previous identity** (`44319bfd-…` here) so that copies already recorded for that
+volume are not orphaned. This belongs to the application layer with the SQLite
+catalog (milestone 03). The lab catalog now holds two identities with the same
+serial: if the manifest disappears again, identification correctly reports
+**ambiguous** instead of guessing.
