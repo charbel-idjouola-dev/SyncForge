@@ -227,3 +227,20 @@ def test_time_conversion() -> None:
     )
     with pytest.raises(ValueError, match="time zone"):
         to_micros(datetime(2026, 12, 8))
+
+
+def test_real_upgrade_from_version_1_keeps_data_and_makes_a_backup(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "MIGRATIONS", database.MIGRATIONS[:1])
+        patch.setattr(database, "LATEST_SCHEMA_VERSION", 1)
+        old = open_at(path)
+        add_volume(old)
+        old.close()
+    upgraded = open_at(path)
+    assert schema_version(upgraded) == LATEST_SCHEMA_VERSION
+    assert upgraded.execute("SELECT id FROM volumes").fetchall() == [(VOLUME_ID,)]
+    upgraded.execute("SELECT count(*) FROM backup_sets").fetchone()
+    upgraded.close()
+    assert path.with_name(f"{path.name}.before-v{LATEST_SCHEMA_VERSION}.bak").is_file()

@@ -96,3 +96,21 @@ class ScanStatus(StrEnum):
     COMPLETED = "completed"
     INTERRUPTED = "interrupted"
     FAILED = "failed"
+
+
+class OperationStatus(StrEnum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+    PARTIAL = "partial"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class BackupItemStatus(StrEnum):
+    """Outcome of one file in a backup run (D06.8)."""
+
+    COPIED = "copied"
+    UNCHANGED = "unchanged"
+    UNSTABLE = "unstable"
+    ERROR = "error"
+    KEPT = "kept"

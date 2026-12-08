@@ -111,5 +111,52 @@ CREATE TABLE file_observations (
 CREATE INDEX file_observations_by_file ON file_observations (file_id);
 """
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1,)
+SCHEMA_V2 = """
+CREATE TABLE backup_sets (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    name TEXT NOT NULL CHECK (name <> ''),
+    source_root TEXT NOT NULL CHECK (source_root <> ''),
+    destination_volume_id TEXT NOT NULL REFERENCES volumes (id),
+    destination_root TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (destination_volume_id, destination_root)
+) STRICT;
+
+CREATE TABLE backup_files (
+    set_id TEXT NOT NULL REFERENCES backup_sets (id),
+    source_path TEXT NOT NULL,
+    file_id TEXT NOT NULL REFERENCES file_identities (id),
+    source_size_bytes INTEGER NOT NULL CHECK (source_size_bytes >= 0),
+    source_modified_time_ns INTEGER,
+    PRIMARY KEY (set_id, source_path)
+) STRICT;
+
+CREATE TABLE operations (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    kind TEXT NOT NULL CHECK (kind IN ('backup')),
+    set_id TEXT REFERENCES backup_sets (id),
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    status TEXT NOT NULL CHECK (status IN (
+        'running', 'completed', 'partial', 'failed', 'cancelled')),
+    note TEXT,
+    CHECK ((status = 'running') = (finished_at IS NULL))
+) STRICT;
+
+CREATE INDEX operations_by_status ON operations (status, started_at);
+
+CREATE TABLE operation_items (
+    id INTEGER PRIMARY KEY,
+    operation_id TEXT NOT NULL REFERENCES operations (id),
+    path TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN (
+        'copied', 'unchanged', 'unstable', 'error', 'kept')),
+    bytes_copied INTEGER NOT NULL DEFAULT 0 CHECK (bytes_copied >= 0),
+    reason TEXT
+) STRICT;
+
+CREATE INDEX operation_items_by_operation ON operation_items (operation_id, status);
+"""
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2)
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)
