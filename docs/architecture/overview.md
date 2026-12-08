@@ -114,6 +114,17 @@ See `docs/milestones/05-retention.md`.
 
 See `docs/milestones/06-mirror.md`.
 
+## Verified restoration (milestone 07)
+
+- **Planner and engine** (`engines/restore.py`): preview (create, replace,
+  identical, blocked, space), copy into a temporary file checked against the
+  catalog's SHA-256 twice (reading the drive, reading back), and a verified
+  protection copy before any file of the computer is replaced.
+- **Journal** (`infrastructure/catalog/restores.py`, schema v5): restore
+  operations and the outcome of every file.
+
+See `docs/milestones/07-restore.md`.
+
 ## Contract tests
 
 `tests/contracts/test_filesystem_contract.py` only uses the `VolumeAdapter`

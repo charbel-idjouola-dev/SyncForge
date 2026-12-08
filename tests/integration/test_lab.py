@@ -42,8 +42,9 @@ def drive(
 class Session:
     """One lab catalog, driven like the command line."""
 
-    def __init__(self, catalog: sqlite3.Connection) -> None:
+    def __init__(self, catalog: sqlite3.Connection, protection_root: Path) -> None:
         self.catalog = catalog
+        self.protection_root = protection_root
         self.answer = "YES"
         self.output = ""
         self.now = datetime(2026, 12, 8, tzinfo=UTC)
@@ -56,6 +57,7 @@ class Session:
             out,
             lambda _: self.answer,
             lambda: self.now,
+            self.protection_root,
         )
         code = run(lab, list(argv))
         self.output = out.getvalue()
@@ -69,7 +71,7 @@ class Session:
 @pytest.fixture
 def lab(tmp_path: Path) -> Iterator[Session]:
     catalog = open_catalog(tmp_path / "lab.sqlite3", application_version="0.3.0")
-    yield Session(catalog)
+    yield Session(catalog, tmp_path / "protection")
     catalog.close()
 
 
@@ -103,7 +105,7 @@ def test_adopt_a_drive_prepared_elsewhere(lab: Session, tmp_path: Path) -> None:
     key = drive(tmp_path / "D")
     other_path = tmp_path / "other.sqlite3"
     other = open_catalog(other_path, application_version="0.3.0")
-    Session(other)("enroll", key.mount_point, probe=FakeProbe(key))
+    Session(other, tmp_path / "protection")("enroll", key.mount_point, probe=FakeProbe(key))
     other.close()
 
     assert lab("list", probe=FakeProbe(key)) == OK
@@ -120,7 +122,7 @@ def test_adopt_a_drive_prepared_elsewhere(lab: Session, tmp_path: Path) -> None:
 def test_adopt_refuses_a_manifest_copied_from_another_drive(lab: Session, tmp_path: Path) -> None:
     key = drive(tmp_path / "D")
     other = open_catalog(tmp_path / "other.sqlite3", application_version="0.3.0")
-    Session(other)("enroll", key.mount_point, probe=FakeProbe(key))
+    Session(other, tmp_path / "protection")("enroll", key.mount_point, probe=FakeProbe(key))
     other.close()
     copy = drive(tmp_path / "D", hints=SystemHints("9999-0000", "FAT32", 4_000_000_000))
     assert lab("adopt", copy.mount_point, probe=FakeProbe(copy)) == FAILED
@@ -340,3 +342,58 @@ def test_mirror_and_backup_names_do_not_mix(lab: Session, tmp_path: Path) -> Non
     assert lab("mirror", str(source), key.mount_point, probe=probe) == OK
     assert (tmp_path / "D" / "SyncForge Backups" / "Work" / "a.txt").is_file()
     assert (tmp_path / "D" / "SyncForge Mirrors" / "Work" / "a.txt").is_file()
+
+
+def test_restore_files_command(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    source = tmp_path / "Docs"
+    (source / "Sub").mkdir(parents=True)
+    (source / "a.txt").write_bytes(b"version 1")
+    (source / "Sub" / "b.txt").write_bytes(b"beta")
+    lab("backup", str(source), key.mount_point, probe=probe)
+    lab.now += timedelta(minutes=1)
+    (source / "a.txt").write_bytes(b"version 2!")
+    lab("backup", str(source), key.mount_point, probe=probe)
+
+    (source / "Sub" / "b.txt").unlink()
+    lab.answer = "no"
+    assert lab("restore-files", "Docs", probe=probe) == FAILED
+    assert "1 to create, 0 to replace" in lab.output
+    assert not (source / "Sub" / "b.txt").exists()
+    lab.answer = "YES"
+    assert lab("restore-files", "Docs", probe=probe) == OK
+    assert "Restore completed. identical: 1, restored: 1." in lab.output
+    assert (source / "Sub" / "b.txt").read_bytes() == b"beta"
+
+    assert lab("restore-files", "Docs", "a.txt", "--version", "1", probe=probe) == OK
+    assert (source / "a.txt").read_bytes() == b"version 1"
+    assert "Previous versions of replaced files are kept in:" in lab.output
+    (kept,) = (tmp_path / "protection").rglob("a.txt")
+    assert kept.read_bytes() == b"version 2!"
+
+    elsewhere = tmp_path / "Elsewhere"
+    elsewhere.mkdir()
+    assert lab("restore-files", "Docs", "Sub", "--to", str(elsewhere), probe=probe) == OK
+    assert (elsewhere / "Sub" / "b.txt").read_bytes() == b"beta"
+
+
+def test_restore_files_refusals(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    source = tmp_path / "Docs"
+    source.mkdir()
+    (source / "a.txt").write_bytes(b"alpha")
+    lab("backup", str(source), key.mount_point, probe=probe)
+    assert lab("restore-files", "Nope", probe=probe) == REFUSED
+    assert lab("restore-files", "Docs", "missing.txt", probe=probe) == REFUSED
+    assert lab("restore-files", "Docs", "a.txt", "--version", "5", probe=probe) == REFUSED
+    assert lab("restore-files", "Docs", "--to", str(tmp_path / "nowhere"), probe=probe) == REFUSED
+    assert lab("restore-files", "Docs", probe=FakeProbe()) == REFUSED
+    assert "Connect the drive" in lab.output
+    (source / "a.txt").unlink()
+    source.rmdir()
+    assert lab("restore-files", "Docs", probe=probe) == REFUSED
+    assert "never recreated" in lab.output

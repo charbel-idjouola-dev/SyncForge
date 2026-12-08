@@ -145,3 +145,21 @@ class RetentionVerdict(StrEnum):
     DAILY = "daily"
     WEEKLY = "weekly"
     PRUNABLE = "prunable"
+
+
+class RestoreAction(StrEnum):
+    """What a restore plans for one file (D08.7)."""
+
+    CREATE = "create"
+    REPLACE = "replace"
+    IDENTICAL = "identical"
+    BLOCKED = "blocked"
+
+
+class RestoreItemStatus(StrEnum):
+    """Outcome of one file in a restore (D08.6, D08.8)."""
+
+    RESTORED = "restored"
+    IDENTICAL = "identical"
+    BLOCKED = "blocked"
+    ERROR = "error"

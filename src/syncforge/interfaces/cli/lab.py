@@ -13,6 +13,8 @@ Usage::
     uv run python -m syncforge.interfaces.cli.lab versions Documents report.pdf
     uv run python -m syncforge.interfaces.cli.lab protect Documents report.pdf 1
     uv run python -m syncforge.interfaces.cli.lab unprotect Documents report.pdf 1
+    uv run python -m syncforge.interfaces.cli.lab restore-files Documents [Docs\\report.pdf]
+        [--version 2] [--to C:\\Restored]
     uv run python -m syncforge.interfaces.cli.lab cleanup E: [--as-of 2027-12-31] [--free-mb 100]
 
 ``list``, ``adopt``, ``history`` and ``scan`` never write on a drive. ``enroll`` and ``restore``
@@ -21,6 +23,8 @@ confirmation. ``backup`` copies a folder of the computer to
 ``SyncForge Backups\\<name>`` on a recognised removable drive (confirmation the
 first time). ``mirror`` makes a drive follow a folder (``SyncForge Mirrors\\<name>``):
 moves are reproduced by renames, deletions go to ``SyncForge Trash`` after a yes.
+``restore-files`` brings files back to the computer after a preview and a typed
+confirmation; a current file is replaced only after a verified protection copy.
 ``versions``, ``protect`` and ``unprotect`` only touch the catalog.
 ``cleanup`` deletes old versions allowed by the retention rules, after a typed
 confirmation; ``--as-of`` judges the rules at another date, to try them.
@@ -44,9 +48,15 @@ from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeP
 from syncforge.application.volumes.adoption import adopt_volume
 from syncforge.application.volumes.enrollment import enroll_volume, read_manifest
 from syncforge.application.volumes.restoration import restore_identity
-from syncforge.domain.enums import IdentificationVerdict, SetPolicy
-from syncforge.domain.identifiers import new_volume_id
+from syncforge.domain.enums import (
+    IdentificationVerdict,
+    RestoreAction,
+    RestoreItemStatus,
+    SetPolicy,
+)
+from syncforge.domain.identifiers import VolumeId, new_volume_id
 from syncforge.domain.paths import RelativePath, make_relative_path
+from syncforge.domain.restores import RestoreRequest
 from syncforge.domain.retention import StoredVersion, judge, plan_cleanup, space_level
 from syncforge.domain.volumes import (
     Identification,
@@ -57,10 +67,12 @@ from syncforge.domain.volumes import (
 from syncforge.engines.backup import BackupEngine
 from syncforge.engines.cleanup import CleanupEngine
 from syncforge.engines.mirror import MirrorPlan, plan_mirror
+from syncforge.engines.restore import RestoreEngine, latest_requests, plan_restore
 from syncforge.engines.scanner import Scanner
 from syncforge.engines.volume_identity import identify_volumes
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
+from syncforge.infrastructure.catalog.restores import SqliteRestoreLog
 from syncforge.infrastructure.catalog.retention import SqliteRetentionCatalog
 from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
@@ -81,6 +93,8 @@ class Lab:
     out: TextIO
     confirm: Callable[[str], str]
     now: Callable[[], datetime]
+    protection_root: Path | None = None
+    """Where restore protection copies go (default: the lab folder)."""
 
     @property
     def registry(self) -> SqliteVolumeRegistry:
@@ -568,6 +582,127 @@ def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | Non
     return OK if not report.skipped and not report.unrecorded else FAILED
 
 
+def _drive_of(lab: Lab, volume_id: VolumeId) -> tuple[ProbedVolume, Identification] | None:
+    for probed, result in identify_all(lab):
+        if result.writes_allowed and result.volume_id == volume_id:
+            return probed, result
+    return None
+
+
+def command_restore_files(
+    lab: Lab, set_name: str, file: str | None, version: int | None, to: str | None
+) -> int:
+    catalog = SqliteBackupCatalog(lab.catalog)
+    backup_set = catalog.find_set(set_name)
+    if backup_set is None:
+        names = ", ".join(s.name for s in catalog.list_sets()) or "none"
+        lab.say(f"No backup named {set_name!r} (backups: {names}).")
+        return REFUSED
+    found = _drive_of(lab, backup_set.destination_volume_id)
+    if found is None:
+        record = lab.registry.get(backup_set.destination_volume_id)
+        label = record.label if record is not None else "?"
+        lab.say(
+            f"Connect the drive of {set_name!r} (label {label!r}, identity"
+            f" {backup_set.destination_volume_id}): its copies are needed."
+        )
+        return REFUSED
+    probed, result = found
+    target_root = Path(to) if to is not None else Path(backup_set.source_root)
+    if not target_root.is_dir():
+        if to is None:
+            lab.say(
+                f"The original folder {target_root} no longer exists. It is never recreated"
+                " silently: create it yourself, or choose a folder with --to."
+            )
+        else:
+            lab.say(f"The folder {target_root} does not exist: create it first.")
+        return REFUSED
+    if target_root.resolve().is_relative_to(Path(probed.mount_point).resolve()):
+        lab.say("The destination is on the backup drive itself: choose a folder of the computer.")
+        return REFUSED
+    path = None if file is None else make_relative_path(file.replace("\\", "/"))
+    tracked = catalog.tracked_files(backup_set.id)
+    if version is not None:
+        if path is None or path not in tracked:
+            lab.say("--version needs one file of the backup (see the versions command).")
+            return REFUSED
+        retention = SqliteRetentionCatalog(lab.catalog)
+        versions = retention.versions_of_file(
+            backup_set.destination_volume_id, tracked[path].file_id
+        )
+        if not 1 <= version <= len(versions):
+            lab.say(f"Choose a version between 1 and {len(versions)}.")
+            return REFUSED
+        chosen = versions[version - 1]
+        requests = [RestoreRequest(path, chosen.path, chosen.sha256, chosen.size_bytes)]
+    else:
+        requests = latest_requests(tracked, backup_set.destination_root, under=path)
+    if not requests:
+        lab.say(f"Nothing in {set_name!r} matches {file!r}.")
+        return REFUSED
+    target = LocalVolumeAdapter(target_root, new_volume_id(), label=target_root.name)
+    drive = adapter_for(probed)
+    plan = plan_restore(requests, drive, target, free_bytes=target.free_bytes)
+    lab.say(
+        f"Restore plan: {probed.mount_point} -> {target_root}\n"
+        f"  {plan.count(RestoreAction.CREATE)} to create,"
+        f" {plan.count(RestoreAction.REPLACE)} to replace (current file protected first),"
+        f" {plan.count(RestoreAction.IDENTICAL)} already identical,"
+        f" {plan.count(RestoreAction.BLOCKED)} blocked.\n"
+        f"  {_size(plan.bytes_to_write)} to write; {_size(plan.space_needed)} needed"
+        f" with protection copies and reserve; {_size(plan.free_bytes)} free."
+    )
+    shown = [item for item in plan.items if item.action is not RestoreAction.IDENTICAL]
+    for item in shown[:SCAN_DETAILS_LIMIT]:
+        reason = f" - {item.reason}" if item.reason else ""
+        lab.say(f"  {item.action:<9} {item.request.target}{reason}")
+    if len(shown) > SCAN_DETAILS_LIMIT:
+        lab.say(f"  ... and {len(shown) - SCAN_DETAILS_LIMIT} more.")
+    if not plan.enough_space:
+        lab.say("Not enough free space at the destination: nothing was restored.")
+        return REFUSED
+    to_write = plan.count(RestoreAction.CREATE) + plan.count(RestoreAction.REPLACE)
+    if to_write == 0:
+        lab.say("Nothing to restore.")
+        return OK if plan.count(RestoreAction.BLOCKED) == 0 else FAILED
+    if not _confirmed(lab, f"Restore {to_write} file(s) to {target_root}?"):
+        return FAILED
+    protection = None
+    protection_folder = None
+    if plan.count(RestoreAction.REPLACE):
+        base = lab.protection_root or lab_folder() / "Restore protection"
+        stamp = lab.now().astimezone(UTC).strftime("%Y%m%d-%H%M%S")
+        protection_folder = base / stamp / backup_set.name
+        protection_folder.mkdir(parents=True, exist_ok=False)
+        protection = LocalVolumeAdapter(protection_folder, new_volume_id(), label="protection")
+    engine = RestoreEngine(SqliteRestoreLog(lab.catalog), clock=lab.now)
+    report = engine.run(
+        plan,
+        drive=drive,
+        drive_volume_id=backup_set.destination_volume_id,
+        identification=result,
+        target=target,
+        protection=protection,
+        set_id=backup_set.id,
+    )
+    counts = ", ".join(
+        f"{status}: {report.count(status)}"
+        for status in sorted({item.status for item in report.items})
+    )
+    lab.say(f"Restore {report.status}. {counts}. {_size(report.bytes_written)} written.")
+    if report.note:
+        lab.say(report.note)
+    for item in [i for i in report.items if i.status is not RestoreItemStatus.IDENTICAL][
+        :SCAN_DETAILS_LIMIT
+    ]:
+        reason = f" - {item.reason}" if item.reason else ""
+        lab.say(f"  {item.status:<9} {item.target}{reason}")
+    if protection_folder is not None and any(i.protection for i in report.items):
+        lab.say(f"Previous versions of replaced files are kept in: {protection_folder}")
+    return OK if report.status == "completed" else FAILED
+
+
 def default_probe() -> VolumeProbe:
     if sys.platform != "win32":
         raise SystemExit("The volume lab runs on Windows only.")
@@ -602,6 +737,13 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
         command.add_argument("backup")
         command.add_argument("file")
         command.add_argument("number", type=int, help="number shown by the versions command")
+    restore_files = commands.add_parser(
+        "restore-files", help="bring files back from a backup or a mirror, verified"
+    )
+    restore_files.add_argument("backup", help="backup name, for example Documents")
+    restore_files.add_argument("file", nargs="?", help="one file or folder (default: everything)")
+    restore_files.add_argument("--version", type=int, help="older version number (one file)")
+    restore_files.add_argument("--to", help="restore into this folder instead of the original")
     cleanup = commands.add_parser("cleanup", help="delete old versions allowed by the rules")
     cleanup.add_argument("drive", help="for example E:")
     cleanup.add_argument("--as-of", help="judge the rules at this date (YYYY-MM-DD), to try them")
@@ -630,6 +772,8 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
             return command_protect(
                 lab, args.backup, args.file, args.number, protect=args.command == "protect"
             )
+        case "restore-files":
+            return command_restore_files(lab, args.backup, args.file, args.version, args.to)
         case _:
             return command_cleanup(lab, args.drive, args.as_of, args.free_mb)
 
