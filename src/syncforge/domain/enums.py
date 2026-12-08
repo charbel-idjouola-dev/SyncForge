@@ -41,3 +41,25 @@ class TaskState(StrEnum):
     @property
     def is_terminal(self) -> bool:
         return self in {TaskState.SUCCEEDED, TaskState.FAILED, TaskState.CANCELLED}
+
+
+class Confidence(StrEnum):
+    """How sure SyncForge is about an identification (D07.6)."""
+
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class IdentificationVerdict(StrEnum):
+    """Outcome of identifying one connected volume (D05)."""
+
+    RECOGNIZED = "recognized"
+    HINTS_CHANGED = "hints_changed"
+    DUPLICATE = "duplicate"
+    UNKNOWN_MANIFEST = "unknown_manifest"
+    CORRUPTED = "corrupted"
+    UNSUPPORTED = "unsupported"
+    HINTS_MATCH = "hints_match"
+    AMBIGUOUS = "ambiguous"
+    NEW_VOLUME = "new_volume"
