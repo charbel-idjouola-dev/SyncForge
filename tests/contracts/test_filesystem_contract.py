@@ -1,11 +1,12 @@
 """Behaviour required from every VolumeAdapter.
 
 These tests only use the ``VolumeAdapter`` contract, never fake-specific setup,
-so the same suite will later run against the real Windows and macOS adapters by
-adding them to ``volume_factory``.
+so the same suite runs against the in-memory fake and the real local adapter
+(temporary folder on the machine running the tests).
 """
 
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -18,19 +19,26 @@ from syncforge.application.ports.filesystem import VolumeAdapter
 from syncforge.domain.enums import FileKind
 from syncforge.domain.identifiers import new_volume_id
 from syncforge.domain.paths import ROOT, RelativePath, make_relative_path
+from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
 from syncforge.infrastructure.testing.fake_volume import FakeVolumeAdapter
 
-VolumeFactory = Callable[[], VolumeAdapter]
+VolumeFactory = Callable[[Path], VolumeAdapter]
 
 
-def make_fake() -> VolumeAdapter:
+def make_fake(_: Path) -> VolumeAdapter:
     return FakeVolumeAdapter(new_volume_id())
 
 
-@pytest.fixture(params=[make_fake], ids=["fake"])
-def volume(request: pytest.FixtureRequest) -> VolumeAdapter:
+def make_local(tmp_path: Path) -> VolumeAdapter:
+    root = tmp_path / "volume"
+    root.mkdir()
+    return LocalVolumeAdapter(root, new_volume_id(), label="Local test volume")
+
+
+@pytest.fixture(params=[make_fake, make_local], ids=["fake", "local"])
+def volume(request: pytest.FixtureRequest, tmp_path: Path) -> VolumeAdapter:
     factory: VolumeFactory = request.param
-    return factory()
+    return factory(tmp_path)
 
 
 def p(value: str) -> RelativePath:

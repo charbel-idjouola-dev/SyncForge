@@ -4,7 +4,7 @@
 |---|---|---|
 | Install | `uv sync --locked --all-groups` | No error |
 | Run | `uv run syncforge` | `SyncForge foundations are ready.` |
-| Tests | `uv run pytest` | `81 passed` |
+| Tests | `uv run pytest` | macOS: `177 passed`; Windows: `177 passed, 1 skipped` (symbolic links) |
 | Coverage | `uv run pytest --cov=syncforge --cov-report=term-missing` | Coverage table |
 | Lint | `uv run ruff check .` | `All checks passed!` |
 | Format check | `uv run ruff format --check .` | `... files already formatted` |
@@ -26,3 +26,10 @@ Run the tools through the signed Python interpreter instead:
 
 Verified on Windows 11 with Python 3.14.8 on 2026-12-08.
 Released builds of SyncForge must be code-signed for the same reason.
+
+## Volume identity lab (Windows)
+
+| Purpose | Command |
+|---|---|
+| Identify connected volumes (read only) | `uv run python -m syncforge.interfaces.cli.lab list` |
+| Prepare a USB key | `uv run python -m syncforge.interfaces.cli.lab enroll E:` |
