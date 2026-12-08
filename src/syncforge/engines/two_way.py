@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import PurePosixPath
+from uuid import uuid4
 
 from syncforge.application.errors import (
     EntryNotFoundError,
@@ -28,7 +29,7 @@ from syncforge.application.errors import (
     SyncForgeError,
 )
 from syncforge.application.ports.filesystem import FileSystem
-from syncforge.application.ports.sync import SyncCatalog, SyncPair
+from syncforge.application.ports.sync import KeptCopy, SyncCatalog, SyncPair
 from syncforge.application.tasks.protocols import CancellationToken
 from syncforge.domain.entities import FileEntry
 from syncforge.domain.enums import ConflictChoice, FileKind, SyncAction
@@ -40,6 +41,7 @@ from syncforge.domain.sync import (
     SyncConflict,
     SyncPlan,
     decide,
+    find_moves,
 )
 from syncforge.domain.volumes import Identification
 from syncforge.engines.backup import PART_SUFFIX, TRASH_FOLDER, VERSIONS_FOLDER, version_path
@@ -53,6 +55,14 @@ A = SyncAction
 
 class _Changed(Exception):
     """A side is no longer what the plan saw: nothing is done for this path."""
+
+
+@dataclass(slots=True)
+class DriveCheck:
+    verified: int = 0
+    damaged: list[RelativePath] = field(default_factory=list[RelativePath])
+    missing: list[RelativePath] = field(default_factory=list[RelativePath])
+    edited: list[RelativePath] = field(default_factory=list[RelativePath])
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +153,7 @@ class TwoWaySync:
             if len(states) < 2:
                 continue
             items.append(decide(path, known, states[0], states[1]))
-        return SyncPlan(tuple(items), tuple(unreadable))
+        return SyncPlan(tuple(find_moves(items)), tuple(unreadable))
 
     def _walk(
         self,
@@ -178,7 +188,8 @@ class TwoWaySync:
         fs: FileSystem, entry: FileEntry, known: SyncBase | None, is_pc: bool
     ) -> SideState | None:
         size, mtime = entry.size_bytes, entry.modified_time_ns
-        if known is not None and mtime is not None:
+        trusted = known is not None and (is_pc or not known.key_suspect)
+        if known is not None and trusted and mtime is not None:
             base_size = known.pc_size_bytes if is_pc else known.key_size_bytes
             base_time = known.pc_modified_time_ns if is_pc else known.key_modified_time_ns
             if (size, mtime) == (base_size, base_time):
@@ -252,15 +263,25 @@ class TwoWaySync:
                 assert item.pc is not None
                 installed = self._copy(
                     pc, path, item.pc, key, key_path, item.key, report,
-                    protect=lambda: self._aside_on_key(pair, key, path, now),
+                    protect=lambda seen: self._aside_on_key(pair, key, path, now, seen),
                 )  # fmt: skip
                 self._set_base(pair, path, item.pc, installed)
                 return True, None
+            case A.REPAIR_KEY:
+                assert item.pc is not None
+                installed = self._copy(
+                    pc, path, item.pc, key, key_path, item.key, report,
+                    protect=lambda _: self._aside_on_key(pair, key, path, now, None),
+                )  # fmt: skip
+                self._set_base(pair, path, item.pc, installed)
+                return True, "damaged drive copy set aside, replaced from the computer"
+            case A.MOVE_ON_KEY | A.MOVE_ON_PC:
+                return self._move(pair, item, pc, key)
             case A.TO_PC:
                 assert item.key is not None
                 installed = self._copy(
                     key, key_path, item.key, pc, path, item.pc, report,
-                    protect=lambda: self._protect_on_pc(pair, pc, path, pc_store, SYNC_VERSIONS),
+                    protect=lambda _: self._protect_on_pc(pair, pc, path, pc_store, SYNC_VERSIONS),
                 )  # fmt: skip
                 self._set_base(pair, path, installed, item.key)
                 return True, None
@@ -272,6 +293,8 @@ class TwoWaySync:
                 aside = self._free(key, pair.key_root, path, now, TRASH_FOLDER, "d")
                 _ensure_directory(key, parent_of(aside))
                 key.replace(key_path, aside)
+                if item.base is None or not item.base.key_suspect:
+                    self._record_kept(pair, path, aside, item.key, "trash", now)
                 self._catalog.remove_base(pair.id, path)
                 return True, f"drive copy moved to {TRASH_FOLDER}"
             case A.DELETE_ON_PC:
@@ -316,13 +339,13 @@ class TwoWaySync:
         if choice is ConflictChoice.PC:
             installed = self._copy(
                 pc, path, pc_state, key, key_path, key_state, report,
-                protect=lambda: self._aside_on_key(pair, key, path, now),
+                protect=lambda seen: self._aside_on_key(pair, key, path, now, seen),
             )  # fmt: skip
             self._set_base(pair, path, pc_state, installed)
         elif choice is ConflictChoice.KEY:
             installed = self._copy(
                 key, key_path, key_state, pc, path, pc_state, report,
-                protect=lambda: self._protect_on_pc(pair, pc, path, pc_store, SYNC_VERSIONS),
+                protect=lambda _: self._protect_on_pc(pair, pc, path, pc_store, SYNC_VERSIONS),
             )  # fmt: skip
             self._set_base(pair, path, installed, key_state)
         else:
@@ -365,7 +388,7 @@ class TwoWaySync:
         destination_seen: SideState | None,
         report: SyncReport,
         *,
-        protect: Callable[[], None] | None = None,
+        protect: Callable[[SideState], None] | None = None,
     ) -> SideState:
         """Copy, check the source did not change, read back, then install.
 
@@ -401,7 +424,7 @@ class TwoWaySync:
                     raise _Changed("the destination")
                 if protect is None:
                     raise InvalidOperationError("Refusing to replace a file without protection.")
-                protect()
+                protect(existing)
             destination.replace(part, final)
         finally:
             _remove_if_present(destination, part)
@@ -410,11 +433,123 @@ class TwoWaySync:
         return SideState(installed.size_bytes, installed.modified_time_ns, expected.sha256)
 
     def _aside_on_key(
-        self, pair: SyncPair, key: FileSystem, path: RelativePath, at: datetime
+        self,
+        pair: SyncPair,
+        key: FileSystem,
+        path: RelativePath,
+        at: datetime,
+        seen: SideState | None,
     ) -> None:
+        """Move the drive copy to SyncForge Versions; ``seen`` None: a damaged copy,
+        set aside but not followed (never offered as a version)."""
         aside = self._free(key, pair.key_root, path, at, VERSIONS_FOLDER, "v")
         _ensure_directory(key, parent_of(aside))
         key.replace(_join(pair.key_root, path), aside)
+        if seen is not None:
+            self._record_kept(pair, path, aside, seen, "version", at)
+
+    def _record_kept(
+        self,
+        pair: SyncPair,
+        path: RelativePath,
+        copy_path: RelativePath,
+        state: SideState,
+        kind: str,
+        at: datetime,
+    ) -> None:
+        self._catalog.record_kept(
+            pair.id, KeptCopy(uuid4(), path, copy_path, state.sha256, state.size_bytes, kind, at)
+        )
+
+    def _move(
+        self, pair: SyncPair, item: PlannedSync, pc: FileSystem, key: FileSystem
+    ) -> tuple[bool, str | None]:
+        """Reproduce a certain move by a rename on the other side (D07-b): no copy."""
+        old, new = item.moved_from, item.path
+        assert old is not None and item.pc is not None and item.key is not None
+        on_key = item.action is A.MOVE_ON_KEY
+        fs = key if on_key else pc
+        source = _join(pair.key_root, old) if on_key else old
+        target = _join(pair.key_root, new) if on_key else new
+        _expect(fs, source, item.key if on_key else item.pc)
+        if _exists(fs, target):
+            raise _Changed("a file appeared at the new place")
+        _ensure_directory(fs, parent_of(target))
+        fs.replace(source, target)
+        moved = fs.stat(target)
+        state = SideState(moved.size_bytes, moved.modified_time_ns, item.pc.sha256)
+        self._catalog.remove_base(pair.id, old)
+        self._set_base(pair, new, item.pc if on_key else state, state if on_key else item.key)
+        return True, f"moved from {old}"
+
+    # ----- Drive check and clean-up (D04.2, D03) ------------------------------------
+
+    def check_drive(self, pair: SyncPair, key: FileSystem) -> DriveCheck:
+        """Read back the drive files of a pair (read-only on the drive).
+
+        A file whose size and time are those of the last synchronisation but whose
+        content differs is **damaged**: marked, so the next synchronisation repairs
+        it from the computer. A file with another time was edited on the drive: it
+        is left to the synchronisation.
+        """
+        check = DriveCheck()
+        for path, entry in sorted(self._catalog.base(pair.id).items(), key=lambda i: str(i[0])):
+            if self._cancellation.is_cancellation_requested:
+                break
+            key_path = _join(pair.key_root, path)
+            try:
+                found = key.stat(key_path)
+            except EntryNotFoundError:
+                check.missing.append(key_path)
+                continue
+            if (found.size_bytes, found.modified_time_ns) != (
+                entry.key_size_bytes,
+                entry.key_modified_time_ns,
+            ):
+                check.edited.append(key_path)
+                continue
+            try:
+                good = _hash(key, key_path) == entry.sha256
+            except SyncForgeError:
+                good = False
+            if good:
+                check.verified += 1
+            else:
+                check.damaged.append(key_path)
+                self._catalog.mark_key_suspect(pair.id, path)
+        for kept in self._catalog.kept(pair.id):
+            try:
+                good = _hash(key, kept.copy_path) == kept.sha256
+            except EntryNotFoundError:
+                check.missing.append(kept.copy_path)
+                continue
+            except SyncForgeError:
+                good = False
+            if good:
+                check.verified += 1
+            else:
+                check.damaged.append(kept.copy_path)
+        return check
+
+    def delete_kept(
+        self, pair: SyncPair, copies: list[KeptCopy], key: FileSystem
+    ) -> tuple[list[KeptCopy], list[tuple[KeptCopy, str]]]:
+        """Delete old drive copies chosen by the retention rules, each checked again."""
+        deleted: list[KeptCopy] = []
+        skipped: list[tuple[KeptCopy, str]] = []
+        for copy in copies:
+            try:
+                entry = key.stat(copy.copy_path)
+                if entry.size_bytes != copy.size_bytes or _hash(key, copy.copy_path) != copy.sha256:
+                    skipped.append((copy, "content differs from the catalog: kept"))
+                    continue
+                key.remove_file(copy.copy_path)
+            except SyncForgeError as error:
+                skipped.append((copy, error.message))
+                continue
+            self._catalog.mark_kept_deleted(copy.id, at=self._clock())
+            deleted.append(copy)
+        return deleted, skipped
 
     def _protect_on_pc(
         self,

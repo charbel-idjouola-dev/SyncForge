@@ -29,7 +29,7 @@ def load(manifest: Path) -> dict[str, Any]:
     document: dict[str, Any] = json.loads(manifest.read_text(encoding="utf-8"))
     if document.get("format") != "syncforge-recovery":
         raise SystemExit("This is not a SyncForge recovery manifest.")
-    if int(document.get("format_version", 0)) > 1:
+    if int(document.get("format_version", 0)) > 2:
         raise SystemExit("This manifest is newer than this tool: use the tool next to it.")
     return document
 
@@ -44,6 +44,13 @@ def sha256(path: Path) -> str:
 
 def on_drive(drive: Path, copy: dict[str, Any]) -> Path:
     return drive.joinpath(*str(copy["copy"]).split("/"))
+
+
+def edited(path: Path, copy: dict[str, Any]) -> bool:
+    """A two-way file edited on the drive since the last synchronisation (its time
+    changed): its content is newer than the manifest, not damaged."""
+    recorded = copy.get("mtime_ns")
+    return recorded is not None and path.stat().st_mtime_ns != recorded
 
 
 def find_set(document: dict[str, Any], name: str) -> dict[str, Any]:
@@ -69,7 +76,7 @@ def command_list(document: dict[str, Any], out: Any) -> int:
 
 
 def command_verify(document: dict[str, Any], drive: Path, out: Any) -> int:
-    good = bad = missing = 0
+    good = bad = missing = changed = 0
     for backup in document["sets"]:
         for entry in backup["files"]:
             for copy in entry["copies"]:
@@ -77,12 +84,16 @@ def command_verify(document: dict[str, Any], drive: Path, out: Any) -> int:
                 if not path.is_file():
                     missing += 1
                     print(f"  MISSING  {copy['copy']}", file=out)
+                elif edited(path, copy):
+                    changed += 1
+                    print(f"  EDITED   {copy['copy']} (changed on the drive since)", file=out)
                 elif path.stat().st_size != copy["size"] or sha256(path) != copy["sha256"]:
                     bad += 1
                     print(f"  DAMAGED  {copy['copy']}", file=out)
                 else:
                     good += 1
-    print(f"{good} copies verified, {bad} damaged, {missing} missing.", file=out)
+    note = f", {changed} edited since the last synchronisation" if changed else ""
+    print(f"{good} copies verified, {bad} damaged, {missing} missing{note}.", file=out)
     return 0 if bad == missing == 0 else 1
 
 
@@ -136,7 +147,8 @@ def command_extract(
                 while block := reader.read(BLOCK):
                     digest.update(block)
                     writer.write(block)
-            if digest.hexdigest() != copy["sha256"] or sha256(temporary) != copy["sha256"]:
+            expected = digest.hexdigest() if edited(source, copy) else copy["sha256"]
+            if digest.hexdigest() != expected or sha256(temporary) != expected:
                 raise OSError("SHA-256 differs from the manifest")
             temporary.replace(destination)
             done += 1
