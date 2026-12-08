@@ -55,3 +55,26 @@ now, verified against what it read.
 ## Not in this milestone
 
 Several computers on one pair, automatic conflict rules, the application itself.
+
+## Lab report (2026-12-08)
+
+Windows 11, the USB key `D:` and the pair `TestSync sync` of milestone 06 b.
+The lab catalog moved to schema v8. The owner also ran the tests (388 passed,
+1 skipped), Ruff and Pyright on the PC.
+
+| Step | Observed |
+|---|---|
+| `idee.txt` renamed `idees.txt` on the PC | `move_on_key … moved from idee.txt`, 0 bytes copied; renamed on the drive |
+| `agenda.txt` changed on the PC | `to_key`; the old drive copy kept (and recorded) in SyncForge Versions |
+| `verify D:` | 7 backup copies and 4 sync files verified |
+| `idees.txt` edited on the drive | `verify`: 1 edited, 0 damaged; `recover.py verify`: `EDITED`, 10 copies verified, 0 damaged |
+| `agenda.txt` content changed on the drive with the same size and time (simulated damage) | `verify`: `damaged SyncForge Sync/TestSync/agenda.txt` |
+| `sync` | `repair_key agenda.txt` ("version PC 2" back on the drive, the PC never touched) and `to_pc idees.txt` |
+| `recover.py list` | `'TestSync sync' (two_way)`: 3 files, 4 copies |
+| `cleanup D: --as-of 2027-12-31`, answer other than YES | the sync pair's old `agenda` copy proposed with those of the mirror; nothing deleted |
+
+### Fix made after the lab
+
+The plan line did not count moves and repairs ("Plan: 0 to the drive…" before a
+rename). It now ends with "N moved or renamed, N damaged drive copy(ies) to
+repair".
