@@ -37,4 +37,4 @@ Released builds of SyncForge must be code-signed for the same reason.
 | Give a key its identity back | `uv run python -m syncforge.interfaces.cli.lab restore E:` |
 | History of a key | `uv run python -m syncforge.interfaces.cli.lab history E:` |
 | Scan a key | `uv run python -m syncforge.interfaces.cli.lab scan E:` |
-| Back up a folder to a key | `uv run python -m syncforge.interfaces.cli.lab backup C:\\path\\to\\folder E:` |
+| Back up a folder to a key | `uv run python -m syncforge.interfaces.cli.lab backup C:\path\to\folder E:` |
