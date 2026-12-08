@@ -296,7 +296,7 @@ def test_v7_keeps_the_automatic_tasks_of_v6(path: Path, monkeypatch: pytest.Monk
     connection.close()
     monkeypatch.undo()
     migrated = open_at(path)
-    assert schema_version(migrated) == 7
+    assert schema_version(migrated) == LATEST_SCHEMA_VERSION
     assert migrated.execute(
         "SELECT kind, pair_id, period_seconds, last_status FROM schedules"
     ).fetchall() == [("verify", None, 604800, "completed")]

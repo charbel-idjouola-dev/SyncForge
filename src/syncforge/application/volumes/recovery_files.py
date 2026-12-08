@@ -6,7 +6,7 @@ SyncForge and without its catalog.
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
 from syncforge.application.errors import EntryNotFoundError
@@ -14,14 +14,14 @@ from syncforge.application.ports.filesystem import FileSystem
 from syncforge.application.volumes.manifest_codec import MANIFEST_DIRECTORY
 from syncforge.domain.identifiers import VolumeId
 from syncforge.domain.paths import RelativePath, make_relative_path
-from syncforge.domain.recovery import RecoverySet
+from syncforge.domain.recovery import RecoveryCopy, RecoverySet
 
 RECOVERY_DIRECTORY = make_relative_path(f"{MANIFEST_DIRECTORY}/recovery")
 RECOVERY_MANIFEST = make_relative_path(f"{RECOVERY_DIRECTORY}/recovery-manifest.json")
 RECOVERY_README = make_relative_path(f"{RECOVERY_DIRECTORY}/README.txt")
 RECOVERY_TOOL = make_relative_path(f"{RECOVERY_DIRECTORY}/recover.py")
 FORMAT = "syncforge-recovery"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 README_TEXT = """SyncForge - recovering this drive without SyncForge
 =====================================================
@@ -51,6 +51,19 @@ The tool never writes on this drive and never overwrites a file.
 """
 
 
+def _copy(copy: RecoveryCopy, stamp: Callable[[datetime], str]) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "copy": str(copy.copy_path),
+        "sha256": copy.sha256,
+        "size": copy.size_bytes,
+        "at": stamp(copy.at),
+        "kind": str(copy.kind),
+    }
+    if copy.modified_time_ns is not None:
+        entry["mtime_ns"] = copy.modified_time_ns
+    return entry
+
+
 def encode_recovery_manifest(
     *,
     volume_id: VolumeId,
@@ -77,16 +90,7 @@ def encode_recovery_manifest(
                     {
                         "path": str(f.path),
                         "present": f.present,
-                        "copies": [
-                            {
-                                "copy": str(c.copy_path),
-                                "sha256": c.sha256,
-                                "size": c.size_bytes,
-                                "at": stamp(c.at),
-                                "kind": str(c.kind),
-                            }
-                            for c in f.copies
-                        ],
+                        "copies": [_copy(c, stamp) for c in f.copies],
                     }
                     for f in s.files
                 ],
