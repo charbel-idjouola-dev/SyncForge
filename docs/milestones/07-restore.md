@@ -58,3 +58,16 @@ A restore with failures is reported **partial**.
 2. Planner and engine with the protection copy and verification; fault tests
    (corrupted copy on the drive, protection impossible, interruption, origin gone).
 3. Lab command; lab on the USB key; report and tag `v0.7.0-restore`.
+
+## Lab report (2026-12-08)
+
+Windows 11, the backup `TestSauvegarde` and the mirror `TestMiroir mirror` of the
+previous milestones on the USB key `D:`. The lab catalog was upgraded from
+schema v4 to v5 on the way.
+
+| Step | Observed |
+|---|---|
+| Restore the whole backup (`plage.txt` deleted since milestone 04) | preview: 1 to create, 1 already identical; `no` and `yes` (lower case) both cancelled; `YES`: restored, content "photo de plage" |
+| `rapport.txt` overwritten with "ERREUR", restore that file | preview: 1 to replace; restored "version 3"; "ERREUR" kept in `%LOCALAPPDATA%\SyncForge\Restore protection\20261208-184928\TestSauvegarde` |
+| Version 1 of a mirrored file into another folder (`--version 1 --to`) | 1 to create, restored "mes notes"; the current file of the source untouched |
+| Original folder renamed away | refused: "never recreated silently", nothing created |
