@@ -75,10 +75,8 @@ content.
 
 ## Not in this milestone
 
-- Moves and renames in two-way mode: seen as a deletion (proposed) and a new file.
-- Two-way pairs are not yet in the recovery manifest, the drive check (`verify`)
-  or the clean-up of old versions: their files are plain files, readable in
-  Explorer.
+- Moves and renames in two-way mode, and two-way pairs in the recovery
+  manifest, the drive check and the clean-up: done in milestone 06 c.
 - Several computers on the same pair.
 - Automatic conflict rules (D02.4: later).
 
