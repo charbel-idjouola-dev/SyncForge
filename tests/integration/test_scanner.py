@@ -261,3 +261,40 @@ def test_real_folder(env: Fixture, tmp_path: Path) -> None:
     (root / "Docs" / "note.txt").write_bytes(b"second, longer")
     _, third = env.scan(volume)
     assert third["Docs/note.txt"].verdict is V.MODIFIED
+
+
+def test_system_folders_at_the_root_are_skipped(env: Fixture) -> None:
+    env.fs.add_file(p("System Volume Information/IndexerVolumeGuid"), b"x")
+    env.fs.add_file(p("$RECYCLE.BIN/S-1-5-21/desktop.ini"), b"x")
+    env.fs.add_file(p("Docs/System Volume Information/mine.txt"), b"kept: not at the root")
+    env.fs.add_file(p("photo.png"), b"png")
+    _, seen = env.scan()
+    assert set(seen) == {"Docs/System Volume Information/mine.txt", "photo.png"}
+
+
+def test_files_seen_before_an_exclusion_are_not_reported_missing(env: Fixture) -> None:
+    from syncforge.domain.identifiers import new_file_id, new_file_version_id
+    from syncforge.domain.scans import NewVersion
+
+    file_id, version_id = new_file_id(), new_file_version_id()
+    scan_id = env.catalog.begin_scan(env.volume_id, ROOT, at=NOW)
+    old = FileObservation(
+        p("System Volume Information/WPSettings.dat"),
+        V.NEW,
+        1,
+        1,
+        sha(b"x"),
+        HashSource.COMPUTED,
+        file_id,
+        version_id,
+    )
+    env.catalog.finish_scan(
+        scan_id,
+        status=ScanStatus.COMPLETED,
+        observations=[old],
+        new_versions=[NewVersion(version_id, file_id, 1, 1, sha(b"x"), new_file=True)],
+        at=NOW,
+    )
+    env.fs.add_file(p("photo.png"), b"png")
+    _, seen = env.scan()
+    assert set(seen) == {"photo.png"}

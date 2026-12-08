@@ -34,7 +34,18 @@ from syncforge.domain.paths import ROOT, RelativePath
 from syncforge.domain.scans import FileObservation, NewVersion
 
 BLOCK_SIZE = 1024 * 1024
+
+SYSTEM_FOLDERS = frozenset({"system volume information", "$recycle.bin", "recycler"})
+"""Folders the operating system keeps at the root of a volume: never user data."""
 V = ScanVerdict
+
+
+def is_excluded(path: RelativePath) -> bool:
+    """Paths a scan never follows: SyncForge's folder and system folders at the root."""
+    first = path.parts[0]
+    return first == MANIFEST_DIRECTORY.name or (
+        len(path.parts) > 1 and first.casefold() in SYSTEM_FOLDERS
+    )
 
 
 class _NeverCancelled:
@@ -140,6 +151,12 @@ class Scanner:
         for entry in entries:
             if entry.path == MANIFEST_DIRECTORY:
                 continue  # SyncForge's own folder is never scanned
+            if (
+                folder == ROOT
+                and entry.kind is FileKind.DIRECTORY
+                and entry.path.name.casefold() in SYSTEM_FOLDERS
+            ):
+                continue
             if entry.kind is FileKind.DIRECTORY:
                 yield from self._walk(entry.path, observations)
             else:
@@ -201,7 +218,7 @@ class Scanner:
         missing = {
             path: old
             for path, old in reference.items()
-            if path not in seen and old.file_id is not None
+            if path not in seen and old.file_id is not None and not is_excluded(path)
         }
         moves = self._probable_moves(seen, missing)
         result: list[FileObservation] = []
