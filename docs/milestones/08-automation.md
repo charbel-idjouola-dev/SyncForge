@@ -77,3 +77,21 @@ the application's own service), two-way synchronisation (06 b).
 A damaged copy that a backup sets aside (moved to `SyncForge Versions` before the
 good copy is installed) is then **forgotten by the catalog**: the file stays on
 the drive, untouched, but it is no longer checked, listed or restored.
+
+## Lab report (2026-12-08)
+
+Windows 11, the USB key `D:` (label `IAMRENAMED`) with `TestSauvegarde` and
+`TestMiroir mirror` of the previous milestones. The lab catalog moved to schema
+v6 on the first command, with its automatic backup.
+
+| Step | Observed |
+|---|---|
+| `verify D:` | 6 copies verified, 0 damaged, 0 missing |
+| `rapport.txt` overwritten on the key, `verify D:` | 1 damaged (`SyncForge Backups/TestSauvegarde/rapport.txt`), "Nothing was deleted" |
+| `backup` | `copied rapport.txt`; the key holds "version 3" again; `verify`: 6 verified, 0 damaged |
+| `schedule-backup` x 2, `schedule-verify D:`, `schedules` | 3 tasks (1d, 1d, 7d), never run, due now |
+| `run-due` | the three tasks ran without a question; the mirror copied `Photos/plage.txt` (restored in milestone 07 b); 7 copies verified |
+| `run-due` again | Nothing is due |
+| Task Scheduler task (`pythonw.exe`, every 6 h and at logon), started by hand | `LastTaskResult` 0, `automatic-runs.log`: a new automatic run, nothing due |
+
+Smart App Control did not block `pythonw.exe` of the project environment.
