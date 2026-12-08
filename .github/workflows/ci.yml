@@ -17,7 +17,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
+        # macOS is checked locally before each commit: GitHub hosted macOS runners
+        # never started for this repository (every job cancelled while queued).
+        # Add "macos-15" back here when they become available.
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
 

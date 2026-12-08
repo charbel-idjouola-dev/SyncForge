@@ -4,9 +4,25 @@
 |---|---|---|
 | Install | `uv sync --locked --all-groups` | No error |
 | Run | `uv run syncforge` | `SyncForge foundations are ready.` |
-| Tests | `uv run pytest` | `5 passed` |
+| Tests | `uv run pytest` | `81 passed` |
 | Coverage | `uv run pytest --cov=syncforge --cov-report=term-missing` | Coverage table |
 | Lint | `uv run ruff check .` | `All checks passed!` |
 | Format check | `uv run ruff format --check .` | `... files already formatted` |
 | Format | `uv run ruff format .` | Files reformatted |
 | Types | `uv run pyright` | `0 errors, 0 warnings, 0 informations` |
+
+## Windows with Smart App Control
+
+Smart App Control (or another application control policy) can block the
+unsigned launchers that uv creates in `.venv\Scripts` (`os error 4551`).
+Run the tools through the signed Python interpreter instead:
+
+| Purpose | Command |
+|---|---|
+| Run | `uv run python -m syncforge.main` |
+| Tests | `uv run python -m pytest` |
+| Lint | `uv run python -m ruff check .` |
+| Types | `uv run python -m pyright` |
+
+Verified on Windows 11 with Python 3.14.8 on 2026-12-08.
+Released builds of SyncForge must be code-signed for the same reason.
