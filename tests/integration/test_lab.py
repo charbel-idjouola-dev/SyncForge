@@ -537,6 +537,7 @@ def test_two_way_sync_from_the_lab(lab: Session, tmp_path: Path) -> None:
     lab.answer = "YES"
     assert lab("sync", str(work), key.mount_point, probe=probe) == OK
     assert "Plan: 2 to the drive, 0 to the computer" in lab.output
+    assert "0 moved or renamed, 0 damaged drive copy(ies) to repair." in lab.output
     assert (synced / "a.txt").read_bytes() == b"alpha"
 
     # changed on the drive (another computer), deleted on this computer

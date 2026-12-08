@@ -1103,7 +1103,9 @@ def _say_sync_plan(lab: Lab, plan: SyncPlan) -> None:
         f"Plan: {len(plan.of(A.TO_KEY))} to the drive, {len(plan.of(A.TO_PC))} to the computer,"
         f" {len(plan.of(A.DELETE_ON_KEY))} deleted on the computer,"
         f" {len(plan.of(A.DELETE_ON_PC))} deleted on the drive,"
-        f" {len(plan.of(A.CONFLICT))} conflict(s)."
+        f" {len(plan.of(A.CONFLICT))} conflict(s),"
+        f" {len(plan.of(A.MOVE_ON_KEY, A.MOVE_ON_PC))} moved or renamed,"
+        f" {len(plan.of(A.REPAIR_KEY))} damaged drive copy(ies) to repair."
     )
     for path, reason in plan.unreadable[:SCAN_DETAILS_LIMIT]:
         lab.say(f"  unreadable {path} - {reason} (left as it is)")
