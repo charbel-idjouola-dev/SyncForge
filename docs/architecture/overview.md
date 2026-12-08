@@ -136,6 +136,16 @@ See `docs/milestones/07-restore.md`.
 
 See `docs/milestones/07b-recovery.md`.
 
+## Automation and drive checks (milestone 08)
+
+- **Schedules** (`domain/schedules.py`, `infrastructure/catalog/schedules.py`):
+  period, due, missed runs; `run-due` in the lab runs what is due, asking nothing.
+- **Integrity checker** (`engines/integrity.py`): reads back every copy of a
+  volume; damaged or missing copies leave the set of valid copies, nothing is
+  deleted.
+
+See `docs/milestones/08-automation.md`.
+
 ## Contract tests
 
 `tests/contracts/test_filesystem_contract.py` only uses the `VolumeAdapter`
