@@ -397,3 +397,29 @@ def test_restore_files_refusals(lab: Session, tmp_path: Path) -> None:
     source.rmdir()
     assert lab("restore-files", "Docs", probe=probe) == REFUSED
     assert "never recreated" in lab.output
+
+
+def test_recovery_files_and_deleted_files_of_a_mirror(lab: Session, tmp_path: Path) -> None:
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    lab("enroll", key.mount_point, probe=probe)
+    source = tmp_path / "Work"
+    source.mkdir()
+    (source / "a.txt").write_bytes(b"alpha")
+    (source / "b.txt").write_bytes(b"beta")
+    assert lab("mirror", str(source), key.mount_point, probe=probe) == OK
+    assert lab.output.rstrip().endswith(
+        "Recovery files updated on the drive (.syncforge\\recovery)."
+    )
+    manifest = tmp_path / "D" / ".syncforge" / "recovery" / "recovery-manifest.json"
+    assert '"name": "Work mirror"' in manifest.read_text(encoding="utf-8")
+
+    (source / "b.txt").unlink()
+    assert lab("mirror", str(source), key.mount_point, probe=probe) == OK
+    assert '"kind": "trash"' in manifest.read_text(encoding="utf-8")
+    assert lab("restore-files", "Work mirror", "--deleted", probe=probe) == OK
+    assert "1 to create" in lab.output
+    assert (source / "b.txt").read_bytes() == b"beta"
+    assert lab("restore-files", "Work mirror", "--deleted", "--version", "1", probe=probe) == (
+        REFUSED
+    )

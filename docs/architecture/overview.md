@@ -125,6 +125,17 @@ See `docs/milestones/06-mirror.md`.
 
 See `docs/milestones/07-restore.md`.
 
+## Recovery without SyncForge (milestone 07 b)
+
+- **Recovery files** (`application/volumes/recovery_files.py`): README, JSON
+  manifest of every copy (from `infrastructure/catalog/recovery.py`) and the
+  stand-alone tool, refreshed in `.syncforge/recovery/` after each run on a drive.
+- **Stand-alone tool** (`infrastructure/recovery/recover.py`): Python standard
+  library only; list, verify, extract (verified, never overwriting, never writing
+  on the drive, optionally at a date).
+
+See `docs/milestones/07b-recovery.md`.
+
 ## Contract tests
 
 `tests/contracts/test_filesystem_contract.py` only uses the `VolumeAdapter`
