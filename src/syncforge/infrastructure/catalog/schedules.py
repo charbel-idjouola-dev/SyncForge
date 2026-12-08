@@ -6,16 +6,16 @@ from uuid import UUID
 
 from syncforge.application.errors import CatalogError, EntryNotFoundError
 from syncforge.domain.enums import ScheduleKind
-from syncforge.domain.identifiers import BackupSetId, VolumeId
+from syncforge.domain.identifiers import BackupSetId, SyncPairId, VolumeId
 from syncforge.domain.schedules import Schedule
 from syncforge.infrastructure.catalog.database import from_micros, to_micros
 from syncforge.infrastructure.catalog.volumes import guarded_transaction
 
-_COLUMNS = "id, kind, set_id, volume_id, period_seconds, last_run_at, last_status"
+_COLUMNS = "id, kind, set_id, volume_id, period_seconds, last_run_at, last_status, pair_id"
 
 
 def _schedule(row: tuple[object, ...]) -> Schedule:
-    schedule_id, kind, set_id, volume_id, period, last_run, status = row
+    schedule_id, kind, set_id, volume_id, period, last_run, status, pair_id = row
     return Schedule(
         id=int(str(schedule_id)),
         kind=ScheduleKind(str(kind)),
@@ -24,6 +24,7 @@ def _schedule(row: tuple[object, ...]) -> Schedule:
         period=timedelta(seconds=int(str(period))),
         last_run_at=None if last_run is None else from_micros(int(str(last_run))),
         last_status=None if status is None else str(status),
+        pair_id=None if pair_id is None else SyncPairId(UUID(str(pair_id))),
     )
 
 
@@ -39,15 +40,18 @@ class SqliteScheduleCatalog:
         period: timedelta,
         at: datetime,
         set_id: BackupSetId | None = None,
+        pair_id: SyncPairId | None = None,
     ) -> Schedule:
-        Schedule(0, kind, set_id, volume_id, period, None, None)  # validates before writing
+        Schedule(0, kind, set_id, volume_id, period, None, None, pair_id)  # validates first
         with guarded_transaction(self._db):
             cursor = self._db.execute(
-                "INSERT INTO schedules (kind, set_id, volume_id, period_seconds, created_at)"
-                " VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO schedules"
+                " (kind, set_id, pair_id, volume_id, period_seconds, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     str(kind),
                     None if set_id is None else str(set_id),
+                    None if pair_id is None else str(pair_id),
                     str(volume_id),
                     int(period.total_seconds()),
                     to_micros(at),
