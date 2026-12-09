@@ -15,8 +15,10 @@ from syncforge.application.overview import (
     summarise,
 )
 from syncforge.domain.enums import SetPolicy
+from syncforge.infrastructure.decisions import Decisions
 from syncforge.interfaces.desktop import window as window_module
 from syncforge.interfaces.desktop.app import NoDrives, build_window
+from syncforge.interfaces.desktop.background import immediately
 from syncforge.interfaces.desktop.settings import DisplaySettings, load_settings
 from syncforge.interfaces.desktop.theme import DARK, LIGHT, ThemeChoice, stylesheet
 from syncforge.interfaces.desktop.window import PAGES, MainWindow
@@ -56,6 +58,8 @@ def window(qapp: QApplication, tmp_path: Path) -> MainWindow:
     return MainWindow(
         load=overview,
         load_drives=drives,
+        decisions=Decisions(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
+        run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(ThemeChoice.LIGHT),
         settings_folder=tmp_path,
@@ -89,6 +93,8 @@ def test_refresh_reads_again(qapp: QApplication, tmp_path: Path) -> None:
     window = MainWindow(
         load=load,
         load_drives=drives,
+        decisions=Decisions(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
+        run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(),
         settings_folder=tmp_path,
@@ -147,6 +153,8 @@ def test_opening_supports_reads_the_drives(qapp: QApplication, tmp_path: Path) -
     window = MainWindow(
         load=overview,
         load_drives=load_drives,
+        decisions=Decisions(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
+        run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(),
         settings_folder=tmp_path,
