@@ -353,6 +353,33 @@ CREATE TABLE sync_kept (
 CREATE INDEX sync_kept_pair ON sync_kept (pair_id, deleted_at);
 """
 
+SCHEMA_V9 = """
+CREATE TABLE sync_runs (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    pair_id TEXT NOT NULL REFERENCES sync_pairs (id),
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    status TEXT NOT NULL CHECK (status IN (
+        'running', 'completed', 'partial', 'failed', 'cancelled')),
+    bytes_copied INTEGER NOT NULL DEFAULT 0 CHECK (bytes_copied >= 0),
+    note TEXT,
+    CHECK ((status = 'running') = (finished_at IS NULL))
+) STRICT;
+
+CREATE INDEX sync_runs_by_time ON sync_runs (started_at);
+
+CREATE TABLE sync_run_items (
+    id INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES sync_runs (id),
+    path TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action <> ''),
+    done INTEGER NOT NULL CHECK (done IN (0, 1)),
+    note TEXT
+) STRICT;
+
+CREATE INDEX sync_run_items_by_run ON sync_run_items (run_id);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V1,
     SCHEMA_V2,
@@ -362,5 +389,6 @@ MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V6,
     SCHEMA_V7,
     SCHEMA_V8,
+    SCHEMA_V9,
 )
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)

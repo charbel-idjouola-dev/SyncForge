@@ -4,8 +4,19 @@ English comes with the translation milestone (D09.8): every visible sentence is
 built here so that it can be translated in one place.
 """
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 
+from syncforge.application.history import (
+    DetailLine,
+    Details,
+    EventKind,
+    HistoryEvent,
+    HistoryLine,
+    Outcome,
+    Period,
+    QuietRuns,
+)
 from syncforge.application.overview import AttentionItem, AttentionKind, FolderFacts, Protection
 from syncforge.domain.enums import SetPolicy, SpaceLevel
 
@@ -143,3 +154,185 @@ def check_summary(at: datetime, verified: int, damaged: int, missing: int, now: 
 
 
 PROBLEM = {"suspect": "abîmée", "missing": "manquante"}
+
+
+# ----- History page (09 e) --------------------------------------------------------------
+
+EVENT_KIND = {
+    EventKind.BACKUP: "Sauvegarde",
+    EventKind.MIRROR: "Miroir",
+    EventKind.SYNC: "Synchronisation",
+    EventKind.RESTORE: "Restauration",
+    EventKind.CONFLICT: "Conflit tranché",
+    EventKind.CHECK: "Vérification de la clé",
+    EventKind.CLEANUP: "Nettoyage de la clé",
+    EventKind.DRIVE: "Clé",
+}
+
+KIND_FILTER = {
+    EventKind.BACKUP: "Sauvegardes",
+    EventKind.MIRROR: "Miroirs",
+    EventKind.SYNC: "Synchronisations",
+    EventKind.RESTORE: "Restaurations",
+    EventKind.CONFLICT: "Conflits tranchés",
+    EventKind.CHECK: "Vérifications",
+    EventKind.CLEANUP: "Nettoyages",
+    EventKind.DRIVE: "Clés enregistrées",
+}
+
+OUTCOME = {
+    Outcome.DONE: "Réussi",
+    Outcome.PROBLEMS: "Avec des problèmes",
+    Outcome.FAILED: "Échoué",
+    Outcome.CANCELLED: "Annulé",
+    Outcome.RUNNING: "En cours ou interrompu",
+}
+
+PERIOD = {
+    Period.WEEK: "7 derniers jours",
+    Period.MONTH: "30 derniers jours",
+    Period.YEAR: "12 derniers mois",
+    Period.ALL: "Depuis le début",
+}
+
+COUNTED: dict[str, tuple[str, str]] = {
+    "copied": ("fichier copié", "fichiers copiés"),
+    "unchanged": ("inchangé", "inchangés"),
+    "unstable": (
+        "fichier en cours de modification, non copié",
+        "fichiers en cours de modification, non copiés",
+    ),
+    "error": ("erreur", "erreurs"),
+    "kept": ("fichier gardé", "fichiers gardés"),
+    "moved": ("fichier déplacé", "fichiers déplacés"),
+    "trashed": ("mis à la corbeille", "mis à la corbeille"),
+    "restored": ("fichier restauré", "fichiers restaurés"),
+    "identical": ("déjà identique", "déjà identiques"),
+    "blocked": ("bloqué", "bloqués"),
+    "to_key": ("fichier copié vers la clé", "fichiers copiés vers la clé"),
+    "to_pc": ("fichier copié vers l'ordinateur", "fichiers copiés vers l'ordinateur"),
+    "delete_on_key": ("mis à la corbeille de la clé", "mis à la corbeille de la clé"),
+    "delete_on_pc": ("mis à la corbeille de l'ordinateur", "mis à la corbeille de l'ordinateur"),
+    "move_on_key": ("déplacé sur la clé", "déplacés sur la clé"),
+    "move_on_pc": ("déplacé sur l'ordinateur", "déplacés sur l'ordinateur"),
+    "waiting": ("en attente de votre décision", "en attente de votre décision"),
+    "failed": ("échec", "échecs"),
+    "verified": ("copie relue", "copies relues"),
+    "damaged": ("abîmée", "abîmées"),
+    "missing": ("manquante", "manquantes"),
+    "deleted": ("ancienne version effacée", "anciennes versions effacées"),
+}
+
+DETAIL_WHAT = {
+    "conflict": "conflit : en attente de votre décision",
+    "delete_on_key": "supprimé sur l'ordinateur : copie de la clé mise à la corbeille",
+    "delete_on_pc": "supprimé sur la clé : fichier de l'ordinateur mis à la corbeille",
+    "deleted": "ancienne version effacée",
+}
+
+KEPT = {
+    "pc": "gardé la version de l'ordinateur",
+    "key": "gardé la version de la clé",
+    "both": "gardé les deux versions",
+}
+
+
+def counted(key: str, count: int) -> str:
+    one, many = COUNTED.get(key, (key, key))
+    return f"{number(count)} {one if count < 2 else many}"
+
+
+def event_title(event: HistoryEvent) -> str:
+    """``Sauvegarde « Documents »``: the action and what it concerns."""
+    return f"{EVENT_KIND[event.kind]} « {event.subject} »"
+
+
+def event_summary(event: HistoryEvent) -> str:
+    match event.kind:
+        case EventKind.CONFLICT:
+            return f"{event.note} : {KEPT.get(event.detail or '', event.detail or '')}"
+        case EventKind.DRIVE:
+            if event.detail == "enrolled":
+                return f"Clé « {event.subject} » enregistrée"
+            return f"Clé renommée « {event.subject} »"
+        case EventKind.CLEANUP:
+            return (
+                f"{counted('deleted', event.count('deleted'))}, {size(event.bytes_copied)} libérés"
+            )
+        case _:
+            pass
+    parts = [counted(key, n) for key, n in event.counts if n]
+    if event.quiet:
+        text = "Rien de changé"
+        if parts:
+            text += f" ({', '.join(parts)})"
+        return text
+    text = ", ".join(parts) or "Rien à faire"
+    if event.bytes_copied:
+        text += f" · {size(event.bytes_copied)}"
+    if event.note and event.outcome is not Outcome.DONE:
+        text += f" · {event.note}"
+    return text
+
+
+def quiet_runs(group: QuietRuns, now: datetime) -> tuple[str, str, str, str]:
+    """(when, action, subject, summary) of grouped runs that changed nothing."""
+    first, last = group.first.astimezone(), group.last.astimezone()
+    if first.date() == last.date():
+        day = moment(group.first, now).rsplit(" à ", 1)[0]
+        when = f"{day} de {first:%H:%M} à {last:%H:%M}"
+    else:
+        when = f"du {moment(group.first, now)} au {moment(group.last, now)}"
+    return (
+        when,
+        "Passages sans changement",
+        ", ".join(group.subjects),
+        f"{plural(len(group.events), 'passage')}, rien de changé",
+    )
+
+
+def detail_line(line: DetailLine) -> str:
+    if not line.done:
+        what = DETAIL_WHAT["conflict"] if line.what == "conflict" else "échec"
+        if line.what in ("delete_on_key", "delete_on_pc"):
+            what = "suppression en attente de votre décision"
+    else:
+        what = DETAIL_WHAT.get(line.what) or COUNTED.get(line.what, (line.what, ""))[0]
+    text = f"{line.path} — {what}"
+    if line.note and (not line.done or line.what in ("error", "unstable", "blocked")):
+        text += f" ({line.note})"
+    return text
+
+
+def history_report(
+    lines: Sequence[HistoryLine],
+    details: Mapping[str, Details],
+    *,
+    now: datetime,
+    filters: str,
+) -> str:
+    """The readable report (TXT): what the person sees, with the files of the problems."""
+    out = [
+        "Rapport SyncForge — historique",
+        f"Fait {moment(now, now)} (heure de cet ordinateur)",
+        f"Filtres : {filters}",
+        "",
+    ]
+    if not lines:
+        out.append("Rien dans cette période.")
+    for line in lines:
+        if isinstance(line, QuietRuns):
+            when, action, subject, summary = quiet_runs(line, now)
+            out.append(f"- {when} · {action} · {subject} · {summary}")
+            continue
+        out.append(
+            f"- {moment(line.at, now)} · {event_title(line)}"
+            f" · {OUTCOME[line.outcome]} · {event_summary(line)}"
+        )
+        found = details.get(line.ref)
+        if found is not None:
+            out.extend(f"    {detail_line(d)}" for d in found.lines)
+            if found.total > len(found.lines):
+                out.append(f"    … et {number(found.total - len(found.lines))} autres")
+    out.append("")
+    return "\n".join(out)

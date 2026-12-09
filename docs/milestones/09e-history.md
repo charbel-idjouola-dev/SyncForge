@@ -1,23 +1,53 @@
-# Milestone 09 e: the History page (plan, work in progress)
+# Milestone 09 e: the Historique page
 
-Owner's choices (2026-12-09): 30 days shown by default; runs that changed nothing
-are grouped into one line ("N passages sans changement du ... au ...").
+Owner's choices (2026-12-09): the last 30 days at the opening; runs in a row that
+changed nothing are grouped into one line ("3 passages, rien de changé").
 
-## Sources
-- `operations` + `operation_items`: backup (versioned set = Sauvegarde, mirror set =
-  Miroir), restore.
-- Two-way syncs are not logged as runs yet: catalog migration v9 rebuilds
-  `operations` with kind `sync`, a `pair_id` column and the sync item statuses;
-  `SyncCatalog` gains begin/record/finish of a run (same pattern as
-  `SqliteRestoreLog`), called by `TwoWaySync.run`.
-- `sync_conflicts` (resolved, not superseded): conflict decisions.
-- `verifications`: drive checks. `copy_deletions` grouped by time: cleanups.
-- `volume_events` `enrolled` / `label_changed`: drive events.
+## What the page shows
 
-## Layers
-- `application/history.py`: entry types, period filter, grouping of quiet runs,
-  text and JSON report (pure, unit tested).
-- `infrastructure/history.py`: `History(catalog_path, clock)`: entries, details.
-- `interfaces/desktop/history_page.py`: filters (period, kind, folder, problems
-  only), list, detail panel, export TXT / JSON, link to the Restore page.
-  Read only: the page never changes a file.
+Everything SyncForge did, most recent first: backups, mirrors, two-way
+synchronisations, restores, conflicts decided by the person, drive checks, clean-ups
+of old versions, drives enrolled or renamed.
+
+- Columns: when, action and folder (or drive), result (done, with problems, failed,
+  cancelled, running or interrupted), what was done.
+- Filters: period (7 days, 30 days, 12 months, everything), kind of action, folder
+  or drive, "only the problems". Lines with problems are in bold (never colour
+  alone).
+- Details of a line: the files changed (at most 500 listed; unchanged files are
+  counted, not listed); for grouped runs, each run.
+- "Exporter le rapport…": a readable text report (with the files of the lines with
+  problems) or a technical JSON report, saved where the person chooses.
+- A link to the Restaurer page for the older versions of a file.
+
+The page is read only: it changes no file and no drive.
+
+## Catalog: schema v9
+
+Two-way synchronisations were not journaled run by run. Schema v9 adds
+`sync_runs` and `sync_run_items` (only new tables). `TwoWaySync.run` opens a run
+and closes it as completed, partial, cancelled, or failed (an error stops it; a run
+left open by a crash is closed as failed by the next one). Paths that only had their
+reference state updated are not listed.
+
+## Tests
+
+535 tests. Counter-checks on 2026-12-09, 17 out of 17 caught:
+
+- the default period not 30 days;
+- a single quiet run grouped;
+- a failed run counted as quiet;
+- problems counted only with a bad status;
+- the folder filter ignored;
+- the problems filter ignored;
+- clean-up deletions not grouped;
+- the JSON report without the files;
+- conflicts that went away by themselves shown as decisions;
+- unchanged files listed in the details;
+- a sync run never closed;
+- a sync run stopped by an error not closed;
+- a run left open by a crash never closed;
+- a cancelled export writing a file;
+- the Restaurer link not wired;
+- the period not passed to the catalog;
+- the text report without the files of the problems.

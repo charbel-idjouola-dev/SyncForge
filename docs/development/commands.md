@@ -5,7 +5,7 @@
 | Install | `uv sync --locked --all-groups` | No error |
 | Run | `uv run syncforge` | `SyncForge foundations are ready.` |
 | Desktop application | `uv run syncforge-app` | The SyncForge window opens |
-| Tests | `uv run pytest` | macOS: `506 passed`; Windows: `506 passed, 1 skipped` (symbolic links) |
+| Tests | `uv run pytest` | macOS: `535 passed`; Windows: `535 passed, 1 skipped` (symbolic links) |
 | Coverage | `uv run pytest --cov=syncforge --cov-report=term-missing` | Coverage table |
 | Lint | `uv run ruff check .` | `All checks passed!` |
 | Format check | `uv run ruff format --check .` | `... files already formatted` |

@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import PurePosixPath
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from syncforge.application.errors import (
     EntryNotFoundError,
@@ -29,7 +29,7 @@ from syncforge.application.errors import (
     SyncForgeError,
 )
 from syncforge.application.ports.filesystem import FileSystem
-from syncforge.application.ports.sync import KeptCopy, SyncCatalog, SyncPair
+from syncforge.application.ports.sync import KeptCopy, SyncCatalog, SyncPair, SyncRunItem
 from syncforge.application.tasks.protocols import CancellationToken
 from syncforge.domain.entities import FileEntry
 from syncforge.domain.enums import ConflictChoice, FileKind, SyncAction
@@ -211,7 +211,46 @@ class TwoWaySync:
         apply_deletions: bool,
     ) -> SyncReport:
         self._check_drive(pair, identification)
+        run_id = self._catalog.begin_run(pair.id, at=self._clock())
         report = SyncReport()
+        try:
+            self._run(pair, plan, report, pc, key, pc_store, apply_deletions)
+        except BaseException as error:
+            self._finish_run(run_id, report, "failed", f"Stopped by an error: {error}")
+            raise
+        if report.cancelled:
+            status = "cancelled"
+        elif report.failed:
+            status = "partial"
+        else:
+            status = "completed"
+        self._finish_run(run_id, report, status, None)
+        return report
+
+    def _finish_run(self, run_id: UUID, report: SyncReport, status: str, note: str | None) -> None:
+        self._catalog.finish_run(
+            run_id,
+            status=status,
+            items=[
+                SyncRunItem(i.path, i.action, i.done, i.note)
+                for i in report.items
+                if i.action not in (A.CONVERGED, A.FORGET)
+            ],
+            bytes_copied=report.bytes_copied,
+            note=note,
+            at=self._clock(),
+        )
+
+    def _run(
+        self,
+        pair: SyncPair,
+        plan: SyncPlan,
+        report: SyncReport,
+        pc: FileSystem,
+        key: FileSystem,
+        pc_store: FileSystem,
+        apply_deletions: bool,
+    ) -> None:
         report.leftovers_removed = _remove_leftovers(pc, ROOT) + _remove_leftovers(
             key, pair.key_root
         )
@@ -230,7 +269,6 @@ class TwoWaySync:
                 self._catalog.close_conflict(pair.id, item.path, None, at=self._clock())
             if item.action is not A.NONE:
                 report.items.append(SyncItem(item.path, item.action, done, note or item.note))
-        return report
 
     def _apply(
         self,

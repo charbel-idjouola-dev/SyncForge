@@ -16,6 +16,7 @@ from syncforge.application.overview import (
 )
 from syncforge.domain.enums import SetPolicy
 from syncforge.infrastructure.decisions import Decisions
+from syncforge.infrastructure.history import History
 from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.desktop import window as window_module
 from syncforge.interfaces.desktop.app import NoDrives, build_window
@@ -61,6 +62,7 @@ def window(qapp: QApplication, tmp_path: Path) -> MainWindow:
         load_drives=drives,
         decisions=Decisions(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         restorer=Restorer(tmp_path / "c.sqlite3", NoDrives(), protection_root=tmp_path),
+        history=History(tmp_path / "c.sqlite3"),
         run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(ThemeChoice.LIGHT),
@@ -97,6 +99,7 @@ def test_refresh_reads_again(qapp: QApplication, tmp_path: Path) -> None:
         load_drives=drives,
         decisions=Decisions(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         restorer=Restorer(tmp_path / "c.sqlite3", NoDrives(), protection_root=tmp_path),
+        history=History(tmp_path / "c.sqlite3"),
         run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(),
@@ -158,6 +161,7 @@ def test_opening_supports_reads_the_drives(qapp: QApplication, tmp_path: Path) -
         load_drives=load_drives,
         decisions=Decisions(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         restorer=Restorer(tmp_path / "c.sqlite3", NoDrives(), protection_root=tmp_path),
+        history=History(tmp_path / "c.sqlite3"),
         run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(),
@@ -167,3 +171,13 @@ def test_opening_supports_reads_the_drives(qapp: QApplication, tmp_path: Path) -
     window.nav["Supports"].click()
     assert calls == [1]
     assert window.stack.currentWidget() is window.drives
+
+
+def test_history_is_a_real_page_and_leads_to_restore(window: MainWindow) -> None:
+    window.nav["Historique"].click()
+    assert window.stack.currentWidget() is window.history
+    assert window.history.found.text() == "0 événement"
+    assert not window.history.empty_note.isHidden()
+    window.history.restore_button.click()
+    assert window.stack.currentWidget() is window.restore
+    assert window.nav["Restaurer"].isChecked()

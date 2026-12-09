@@ -14,22 +14,6 @@ THEME_LABELS = {
 }
 
 
-def _page(title: str) -> tuple[QWidget, QVBoxLayout]:
-    page = QWidget()
-    layout = QVBoxLayout(page)
-    layout.setContentsMargins(36, 28, 36, 28)
-    layout.setSpacing(18)
-    layout.addWidget(label(title, "title"))
-    return page, layout
-
-
-def coming_page(title: str, what: str) -> QWidget:
-    page, layout = _page(title)
-    layout.addWidget(card(label("Bientôt", "section"), label(what, "muted", wrap=True)))
-    layout.addStretch(1)
-    return page
-
-
 class SettingsPage(QWidget):
     def __init__(self, current: ThemeChoice, on_theme: Callable[[ThemeChoice], None]) -> None:
         super().__init__()
