@@ -75,7 +75,8 @@ def page_for(
 def items(page: RestorePage) -> dict[str, QTreeWidgetItem]:
     found: dict[str, QTreeWidgetItem] = {}
 
-    def walk(item: QTreeWidgetItem, prefix: str) -> None:
+    def walk(item: QTreeWidgetItem | None, prefix: str) -> None:
+        assert item is not None
         name = f"{prefix}{item.text(0)}"
         found[name] = item
         for index in range(item.childCount()):

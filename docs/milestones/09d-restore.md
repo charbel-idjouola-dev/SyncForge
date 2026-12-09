@@ -57,7 +57,12 @@ versions and Sync trash stay reachable on the drive and on the computer).
 
 ## Tests
 
- tests. Counter-checks on 2026-12-09, 14 out of 14 caught:
+The desktop tests now delete their windows at the end of each test: a page left to
+the garbage collector, deleted in the middle of a later theme change, crashed Qt in
+one test order. The application itself keeps its pages for its whole life (40
+rounds of page and theme changes checked).
+
+504 tests. Counter-checks on 2026-12-09, 14 out of 14 caught:
 
 - the latest copy taken from the trash instead of the current copy;
 - the deleted filter ignored;
