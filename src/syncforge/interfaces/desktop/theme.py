@@ -5,6 +5,7 @@ The owner chooses ``auto`` (follow Windows), ``light`` or ``dark`` in Settings.
 
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
 
 class ThemeChoice(StrEnum):
@@ -90,6 +91,11 @@ def contrast(first: str, second: str) -> float:
     return (a + 0.05) / (b + 0.05)
 
 
+_ASSETS = Path(__file__).with_name("assets")
+_CHECK = (_ASSETS / "check.svg").as_posix()
+_PARTIAL = (_ASSETS / "partial.svg").as_posix()
+
+
 def stylesheet(p: Palette) -> str:
     """The Qt style sheet of the whole application for one palette."""
     return f"""
@@ -140,7 +146,11 @@ QRadioButton::indicator {{
     width: 14px; height: 14px; border-radius: 9px;
     border: 2px solid {p.muted}; background: {p.card};
 }}
-QRadioButton::indicator:checked {{ border: 5px solid {p.accent}; background: {p.card}; }}
+QRadioButton::indicator:checked {{
+    border: 2px solid {p.accent};
+    background: qradialgradient(cx: 0.5, cy: 0.5, radius: 0.5, fx: 0.5, fy: 0.5,
+        stop: 0 {p.accent}, stop: 0.55 {p.accent}, stop: 0.65 {p.card}, stop: 1 {p.card});
+}}
 QRadioButton:focus {{ color: {p.accent}; }}
 QPushButton:disabled, QPushButton#primary:disabled, QPushButton#secondary:disabled,
 QFrame#card QPushButton#primary:disabled, QFrame#card QPushButton#secondary:disabled {{
@@ -148,4 +158,39 @@ QFrame#card QPushButton#primary:disabled, QFrame#card QPushButton#secondary:disa
 }}
 QCheckBox {{ background: transparent; spacing: 10px; padding: 3px 0; }}
 QCheckBox:focus {{ color: {p.accent}; }}
+QCheckBox::indicator, QTreeView::indicator, QListView::indicator {{
+    width: 14px; height: 14px; border-radius: 4px;
+    border: 2px solid {p.muted}; background: {p.card};
+}}
+QCheckBox::indicator:checked, QTreeView::indicator:checked, QListView::indicator:checked {{
+    border: 2px solid {p.accent_button}; background: {p.accent_button}; image: url("{_CHECK}");
+}}
+QCheckBox::indicator:indeterminate, QTreeView::indicator:indeterminate {{
+    border: 2px solid {p.accent_button}; background: {p.accent_button}; image: url("{_PARTIAL}");
+}}
+QCheckBox::indicator:disabled, QTreeView::indicator:disabled {{
+    border: 2px dashed {p.border}; background: {p.background};
+}}
+QLineEdit, QComboBox, QFrame#card QLineEdit, QFrame#card QComboBox {{
+    background: {p.background}; color: {p.text}; border: 1px solid {p.border};
+    border-radius: 8px; padding: 8px 10px; min-height: 20px;
+}}
+QLineEdit:focus, QComboBox:focus, QFrame#card QLineEdit:focus, QFrame#card QComboBox:focus {{
+    border: 2px solid {p.accent};
+}}
+QComboBox QAbstractItemView {{
+    background: {p.card}; color: {p.text}; border: 1px solid {p.border};
+    selection-background-color: {p.accent_button}; selection-color: {p.on_accent};
+}}
+QTreeView, QListView, QFrame#card QTreeView, QFrame#card QListView {{
+    background: {p.background}; color: {p.text}; border: 1px solid {p.border};
+    border-radius: 8px; padding: 4px;
+    selection-background-color: {p.accent_button}; selection-color: {p.on_accent};
+}}
+QTreeView::item, QListView::item {{ padding: 4px 2px; }}
+QTreeView::item:disabled {{ color: {p.muted}; }}
+QHeaderView, QHeaderView::section, QFrame#card QHeaderView::section {{
+    background: {p.card}; color: {p.muted}; border: none;
+    border-bottom: 1px solid {p.border}; padding: 3px 8px; min-height: 26px; font-weight: 600;
+}}
 """

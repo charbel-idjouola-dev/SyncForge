@@ -200,3 +200,16 @@ See `docs/milestones/09b-drives-page.md`.
   it runs, quitting waits for the task in progress.
 
 See `docs/milestones/09c-decisions.md`.
+
+## Restaurer page (milestone 09 d)
+
+- **Rules** (`application/restore.py`): the latest copy of a file, the name search,
+  the deleted filter, the request for one older version, the name of the new folder
+  (`Documents (restauré le YYYY-MM-DD)`).
+- **Actions** (`infrastructure/restoring.py`): list backups and their files from the
+  catalog (the drive is not needed to browse), plan, then restore with the engine of
+  milestone 08 (fingerprint check, protection of replaced files, space check). Each
+  call opens its own catalog connection.
+- **Page** (`interfaces/desktop/restore_page.py`).
+
+See `docs/milestones/09d-restore.md`.
