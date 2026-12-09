@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from syncforge.application.overview import AttentionItem, AttentionKind
 from syncforge.interfaces.desktop import texts
@@ -23,6 +24,7 @@ from syncforge.interfaces.desktop.theme import (
     resolve,
     stylesheet,
 )
+from syncforge.interfaces.desktop.widgets import card
 
 pytestmark = pytest.mark.desktop
 FOREGROUNDS = ("text", "muted", "accent", "good", "warning")
@@ -105,3 +107,25 @@ def test_sizes_and_plurals() -> None:
     assert texts.attention(AttentionItem(AttentionKind.DAMAGED_COPIES, "KEY")) == (
         "1 copie abîmée ou manquante sur « KEY »"
     )
+
+
+@pytest.mark.parametrize("palette", [LIGHT, DARK], ids=["light", "dark"])
+@pytest.mark.parametrize("kind", ["primary", "secondary"])
+def test_a_disabled_button_looks_disabled(qapp: QApplication, palette: Palette, kind: str) -> None:
+    """Inside a card too, where the card's own button rules are more specific."""
+    qapp.setStyleSheet(stylesheet(palette))
+    enabled, disabled = QPushButton("Bouton"), QPushButton("Bouton")
+    for button in (enabled, disabled):
+        button.setObjectName(kind)
+    disabled.setEnabled(False)
+    frame = card(enabled, disabled)
+    frame.resize(300, 200)
+    frame.show()
+    qapp.processEvents()
+
+    on = enabled.grab().toImage().pixelColor(8, enabled.height() // 2).name()
+    off = disabled.grab().toImage().pixelColor(8, disabled.height() // 2).name()
+    assert off != on
+    assert off == palette.background.lower()
+    frame.close()
+    qapp.setStyleSheet("")

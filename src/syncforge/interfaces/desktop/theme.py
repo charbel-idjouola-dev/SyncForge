@@ -142,7 +142,8 @@ QRadioButton::indicator {{
 }}
 QRadioButton::indicator:checked {{ border: 5px solid {p.accent}; background: {p.card}; }}
 QRadioButton:focus {{ color: {p.accent}; }}
-QPushButton:disabled, QFrame#card QPushButton:disabled {{
+QPushButton:disabled, QPushButton#primary:disabled, QPushButton#secondary:disabled,
+QFrame#card QPushButton#primary:disabled, QFrame#card QPushButton#secondary:disabled {{
     background: {p.background}; color: {p.muted}; border: 1px dashed {p.border};
 }}
 QCheckBox {{ background: transparent; spacing: 10px; padding: 3px 0; }}

@@ -44,7 +44,7 @@ compare the versions, and deletions confirmed per folder from a visible list.
 
 ## Tests
 
-467 tests. Counter-checks on 2026-12-09, 10 out of 10 caught:
+471 tests. Counter-checks on 2026-12-09, 10 out of 10 caught:
 
 - unticked deletions applied (mirror, two-way);
 - a deletion that was not proposed accepted;
@@ -60,3 +60,11 @@ compare the versions, and deletions confirmed per folder from a visible list.
 
 Running a backup or a synchronisation from the application, restoring (09 d), the
 notification area icon (D09.7), English (D09.8).
+
+## Lab on the owner's PC (2026-12-09)
+
+Every functional check passed except one: with the drive unplugged, the disabled
+buttons inside a card did not look disabled. The card's own button rules were
+more specific than the disabled rule. Fixed, with a test that compares the pixels
+of an enabled and a disabled button in a card, in both themes; it fails without the
+fix.
