@@ -67,11 +67,13 @@ def conflict(lab: Session, tmp_path: Path) -> FakeProbe:
     probe = FakeProbe(key)
     work = tmp_path / "Work"
     work.mkdir()
-    (work / "agenda.txt").write_text("one")
+    (work / "agenda.txt").write_text("one", encoding="utf-8")
     assert lab("enroll", key.mount_point, probe=probe) == OK
     assert lab("sync", str(work), key.mount_point, probe=probe) == OK
-    (work / "agenda.txt").write_text("version PC")
-    (tmp_path / "D" / "SyncForge Sync" / "Work" / "agenda.txt").write_text("version clé")
+    (work / "agenda.txt").write_text("version PC", encoding="utf-8")
+    (tmp_path / "D" / "SyncForge Sync" / "Work" / "agenda.txt").write_text(
+        "version clé", encoding="utf-8"
+    )
     assert lab("sync", str(work), key.mount_point, probe=probe) == OK
     return probe
 
@@ -95,7 +97,9 @@ def test_cancel_changes_nothing(
     page = page_for(lab, tmp_path, conflict, answers)
     button(page, "Garder la version du PC").click()
     assert len(answers.asked) == 1
-    assert (tmp_path / "D" / "SyncForge Sync" / "Work" / "agenda.txt").read_text() == "version clé"
+    assert (tmp_path / "D" / "SyncForge Sync" / "Work" / "agenda.txt").read_text(
+        encoding="utf-8"
+    ) == "version clé"
     assert "agenda.txt" in labels(page)
 
 
@@ -108,7 +112,9 @@ def test_keep_the_computer_version(
     title, text = answers.asked[0]
     assert title == "Conflit sur agenda.txt"
     assert "SyncForge Versions" in text
-    assert (tmp_path / "D" / "SyncForge Sync" / "Work" / "agenda.txt").read_text() == "version PC"
+    assert (tmp_path / "D" / "SyncForge Sync" / "Work" / "agenda.txt").read_text(
+        encoding="utf-8"
+    ) == "version PC"
     assert "Conflit sur agenda.txt réglé." in labels(page)
     assert "Aucun conflit." in labels(page)
 
@@ -121,7 +127,7 @@ def test_keep_both_announces_the_new_name(
     button(page, "Garder les deux").click()
     expected = f"agenda (key {lab.now:%Y-%m-%d}).txt"
     assert f"« {expected} »" in answers.asked[0][1]
-    assert (tmp_path / "Work" / expected).read_text() == "version clé"
+    assert (tmp_path / "Work" / expected).read_text(encoding="utf-8") == "version clé"
     assert any(expected in text for text in labels(page))
 
 
@@ -143,7 +149,7 @@ def test_opening_a_copy(
     copies = [b for b in page.findChildren(QPushButton) if b.text() == "Ouvrir une copie"]
     copies[1].click()
     (copy,) = opened
-    assert copy.read_text() == "version clé"
+    assert copy.read_text(encoding="utf-8") == "version clé"
     assert copy.is_relative_to(tmp_path / "copies")
 
 
@@ -221,10 +227,12 @@ def test_a_refusal_is_reported(
     qapp: QApplication, lab: Session, tmp_path: Path, conflict: FakeProbe
 ) -> None:
     page = page_for(lab, tmp_path, conflict, Answers())
-    (tmp_path / "Work" / "agenda.txt").write_text("changed again")  # after the conflict was found
+    (tmp_path / "Work" / "agenda.txt").write_text(
+        "changed again", encoding="utf-8"
+    )  # after the conflict was found
     button(page, "Garder la version de la clé").click()
     assert any(t.startswith("Rien n'a été fait :") for t in labels(page))
-    assert (tmp_path / "Work" / "agenda.txt").read_text() == "changed again"
+    assert (tmp_path / "Work" / "agenda.txt").read_text(encoding="utf-8") == "changed again"
 
 
 def test_nothing_to_decide(qapp: QApplication, lab: Session, tmp_path: Path) -> None:
