@@ -14,9 +14,11 @@ from PySide6.QtWidgets import QApplication
 import syncforge
 from syncforge.application.ports.volumes import ProbedVolume, VolumeProbe
 from syncforge.infrastructure.catalog.database import open_catalog
+from syncforge.infrastructure.decisions import Decisions
 from syncforge.infrastructure.drives import load_drives
 from syncforge.infrastructure.overview import load_overview
 from syncforge.interfaces.cli.lab import lab_folder
+from syncforge.interfaces.desktop.background import Background, Runner, immediately
 from syncforge.interfaces.desktop.settings import load_settings
 from syncforge.interfaces.desktop.window import MainWindow
 
@@ -36,7 +38,9 @@ def default_probe() -> VolumeProbe:
     return WindowsVolumeProbe()
 
 
-def build_window(folder: Path, probe: VolumeProbe) -> tuple[MainWindow, sqlite3.Connection]:
+def build_window(
+    folder: Path, probe: VolumeProbe, run: Runner = immediately
+) -> tuple[MainWindow, sqlite3.Connection]:
     """The window and the catalog it reads (to close when the application quits)."""
     catalog = open_catalog(
         folder / "lab-catalog.sqlite3", application_version=syncforge.__version__
@@ -48,6 +52,8 @@ def build_window(folder: Path, probe: VolumeProbe) -> tuple[MainWindow, sqlite3.
     window = MainWindow(
         load=lambda: load_overview(catalog, probe, clock()),
         load_drives=lambda: load_drives(catalog, probe, clock()),
+        decisions=Decisions(folder / "lab-catalog.sqlite3", probe, pc_store=folder, clock=clock),
+        run=run,
         clock=clock,
         settings=load_settings(folder),
         settings_folder=folder,
@@ -61,11 +67,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     app.setStyle("Fusion")
     folder = lab_folder()
     folder.mkdir(parents=True, exist_ok=True)
-    window, catalog = build_window(folder, default_probe())
+    background = Background()
+    window, catalog = build_window(folder, default_probe(), background)
     try:
         window.show()
         return app.exec()
     finally:
+        background.shutdown()
         catalog.close()
 
 

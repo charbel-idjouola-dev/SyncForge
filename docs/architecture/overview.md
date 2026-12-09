@@ -186,3 +186,17 @@ See `docs/milestones/09a-desktop-shell.md`.
 - **Page** (`interfaces/desktop/drives_page.py`): one card per drive, read-only.
 
 See `docs/milestones/09b-drives-page.md`.
+
+## Décisions page (milestone 09 c)
+
+- **Actions** (`infrastructure/decisions.py`): list conflicts, copy a version for
+  viewing, resolve a conflict, find and apply deletions of a mirror or a two-way
+  folder (only the ticked ones). Same protections as the lab; each call opens its
+  own catalog connection so that it can run in a worker thread.
+- **Recovery files** are rewritten after each action
+  (`refresh_recovery_files`, shared with the lab).
+- **Page** (`interfaces/desktop/decisions_page.py`) and **background runner**
+  (`interfaces/desktop/background.py`): one task at a time, buttons disabled while
+  it runs, quitting waits for the task in progress.
+
+See `docs/milestones/09c-decisions.md`.

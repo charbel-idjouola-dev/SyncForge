@@ -65,10 +65,6 @@ from syncforge.application.ports.sync import KeptCopy, SyncPair
 from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
 from syncforge.application.volumes.adoption import adopt_volume
 from syncforge.application.volumes.enrollment import enroll_volume
-from syncforge.application.volumes.recovery_files import (
-    encode_recovery_manifest,
-    write_recovery_files,
-)
 from syncforge.application.volumes.restoration import restore_identity
 from syncforge.domain.backups import BackupSet
 from syncforge.domain.enums import (
@@ -114,9 +110,12 @@ from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
 from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
-from syncforge.infrastructure.platform.common.connected import adapter_for, identify_connected
+from syncforge.infrastructure.platform.common.connected import (
+    adapter_for,
+    identify_connected,
+    refresh_recovery_files,
+)
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
-from syncforge.infrastructure.recovery import tool_source
 
 OK, FAILED, REFUSED = 0, 1, 2
 A = SyncAction
@@ -501,19 +500,9 @@ def _run_set(
 
 def _refresh_recovery(lab: Lab, probed: ProbedVolume, volume_id: VolumeId) -> None:
     """Rewrite .syncforge/recovery on the drive (D08.5); a failure is reported, not fatal."""
-    try:
-        manifest = encode_recovery_manifest(
-            volume_id=volume_id,
-            generated_at=lab.now(),
-            application_version=syncforge.__version__,
-            sets=[
-                *SqliteRecoveryReader(lab.catalog).sets_on(volume_id),
-                *SqliteSyncCatalog(lab.catalog).recovery_sets(volume_id),
-            ],
-        )
-        write_recovery_files(adapter_for(probed), manifest=manifest, tool_source=tool_source())
-    except SyncForgeError as error:
-        lab.say(f"Warning: the recovery files on the drive could not be updated: {error.message}")
+    problem = refresh_recovery_files(lab.catalog, probed, volume_id, lab.now())
+    if problem is not None:
+        lab.say(f"Warning: the recovery files on the drive could not be updated: {problem}")
         return
     lab.say("Recovery files updated on the drive (.syncforge\\recovery).")
 

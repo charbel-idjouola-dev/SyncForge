@@ -119,11 +119,11 @@ QFrame#card QWidget {{ background: transparent; }}
 QFrame#card QFrame#attention {{
     background: {p.warning_background}; border: none; border-radius: 8px;
 }}
-QPushButton#primary {{
+QPushButton#primary, QFrame#card QPushButton#primary {{
     background: {p.accent_button}; color: {p.on_accent}; border: none; border-radius: 8px;
     padding: 10px 18px; font-weight: 600; min-height: 24px;
 }}
-QPushButton#secondary {{
+QPushButton#secondary, QFrame#card QPushButton#secondary {{
     background: {p.card}; color: {p.text}; border: 1px solid {p.border}; border-radius: 8px;
     padding: 10px 18px; min-height: 24px;
 }}
@@ -142,4 +142,10 @@ QRadioButton::indicator {{
 }}
 QRadioButton::indicator:checked {{ border: 5px solid {p.accent}; background: {p.card}; }}
 QRadioButton:focus {{ color: {p.accent}; }}
+QPushButton:disabled, QPushButton#primary:disabled, QPushButton#secondary:disabled,
+QFrame#card QPushButton#primary:disabled, QFrame#card QPushButton#secondary:disabled {{
+    background: {p.background}; color: {p.muted}; border: 1px dashed {p.border};
+}}
+QCheckBox {{ background: transparent; spacing: 10px; padding: 3px 0; }}
+QCheckBox:focus {{ color: {p.accent}; }}
 """
