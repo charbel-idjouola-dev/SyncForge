@@ -151,17 +151,17 @@ QRadioButton::indicator:checked {{
     background: qradialgradient(cx: 0.5, cy: 0.5, radius: 0.5, fx: 0.5, fy: 0.5,
         stop: 0 {p.accent}, stop: 0.55 {p.accent}, stop: 0.65 {p.card}, stop: 1 {p.card});
 }}
-QRadioButton:focus {{ color: {p.accent}; }}
+QRadioButton::indicator:focus:!checked {{ border: 2px solid {p.text}; }}
 QPushButton:disabled, QPushButton#primary:disabled, QPushButton#secondary:disabled,
 QFrame#card QPushButton#primary:disabled, QFrame#card QPushButton#secondary:disabled {{
     background: {p.background}; color: {p.muted}; border: 1px dashed {p.border};
 }}
 QCheckBox {{ background: transparent; spacing: 10px; padding: 3px 0; }}
-QCheckBox:focus {{ color: {p.accent}; }}
 QCheckBox::indicator, QTreeView::indicator, QListView::indicator {{
     width: 14px; height: 14px; border-radius: 4px;
     border: 2px solid {p.muted}; background: {p.card};
 }}
+QCheckBox::indicator:focus {{ border: 2px solid {p.text}; }}
 QCheckBox::indicator:checked, QTreeView::indicator:checked, QListView::indicator:checked {{
     border: 2px solid {p.accent_button}; background: {p.accent_button}; image: url("{_CHECK}");
 }}

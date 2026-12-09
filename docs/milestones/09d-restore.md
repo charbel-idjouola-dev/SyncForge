@@ -54,6 +54,9 @@ versions and Sync trash stay reachable on the drive and on the computer).
   ticked.
 - The lists, the search field and the backup list now follow the light and dark
   themes.
+- Lab finding: a clicked box kept the focus and drew its label in blue, so an
+  unticked filter still looked ticked. The focus is now a neutral outline on the
+  box (text colour) and the label keeps its colour; the radio buttons too.
 
 ## Tests
 
@@ -62,7 +65,7 @@ the garbage collector, deleted in the middle of a later theme change, crashed Qt
 one test order. The application itself keeps its pages for its whole life (40
 rounds of page and theme changes checked).
 
-504 tests. Counter-checks on 2026-12-09, 14 out of 14 caught:
+506 tests. Counter-checks on 2026-12-09, 15 out of 15 caught:
 
 - the latest copy taken from the trash instead of the current copy;
 - the deleted filter ignored;
@@ -77,4 +80,5 @@ rounds of page and theme changes checked).
 - the button active with the drive away;
 - the original place ignored;
 - ticks lost by a search;
-- the tree left active during a task.
+- the tree left active during a task;
+- an unticked box with the focus drawn in blue.
