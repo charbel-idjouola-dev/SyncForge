@@ -17,6 +17,7 @@ from syncforge.infrastructure.catalog.database import open_catalog
 from syncforge.infrastructure.decisions import Decisions
 from syncforge.infrastructure.drives import load_drives
 from syncforge.infrastructure.overview import load_overview
+from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.cli.lab import lab_folder
 from syncforge.interfaces.desktop.background import Background, Runner, immediately
 from syncforge.interfaces.desktop.settings import load_settings
@@ -53,6 +54,12 @@ def build_window(
         load=lambda: load_overview(catalog, probe, clock()),
         load_drives=lambda: load_drives(catalog, probe, clock()),
         decisions=Decisions(folder / "lab-catalog.sqlite3", probe, pc_store=folder, clock=clock),
+        restorer=Restorer(
+            folder / "lab-catalog.sqlite3",
+            probe,
+            protection_root=folder / "Restore protection",
+            clock=clock,
+        ),
         run=run,
         clock=clock,
         settings=load_settings(folder),

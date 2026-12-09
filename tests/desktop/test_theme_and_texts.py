@@ -129,3 +129,67 @@ def test_a_disabled_button_looks_disabled(qapp: QApplication, palette: Palette, 
     assert off == palette.background.lower()
     frame.close()
     qapp.setStyleSheet("")
+
+
+@pytest.mark.parametrize("palette", [LIGHT, DARK], ids=["light", "dark"])
+def test_an_empty_checkbox_is_visible(qapp: QApplication, palette: Palette) -> None:
+    """An unticked box shows its outline; a ticked one is filled (lab of 09 d)."""
+    from PySide6.QtWidgets import QCheckBox
+
+    qapp.setStyleSheet(stylesheet(palette))
+    from PySide6.QtCore import Qt
+
+    empty, ticked = QCheckBox("a"), QCheckBox("b")
+    empty.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # the focused look has its own test
+    ticked.setChecked(True)
+    frame = card(empty, ticked)
+    frame.show()
+    qapp.processEvents()
+
+    def colours(box: QCheckBox) -> set[str]:
+        image = box.grab().toImage()
+        return {
+            image.pixelColor(x, y).name()
+            for x in range(min(22, image.width()))
+            for y in range(image.height())
+        }
+
+    assert palette.muted.lower() in colours(empty)
+    assert palette.accent_button.lower() in colours(ticked)
+    frame.close()
+    qapp.setStyleSheet("")
+
+
+@pytest.mark.parametrize("palette", [LIGHT, DARK], ids=["light", "dark"])
+def test_a_focused_unticked_box_is_not_coloured(qapp: QApplication, palette: Palette) -> None:
+    """After a click the box keeps the focus: unticked, it must not look ticked (lab of 09 d)."""
+    from PySide6.QtWidgets import QCheckBox, QRadioButton
+
+    qapp.setStyleSheet(stylesheet(palette))
+    box, radio = QCheckBox("Fichiers supprimés seulement"), QRadioButton("Ailleurs")
+    frame = card(box, radio)
+    frame.show()
+    frame.activateWindow()
+    qapp.processEvents()
+    for widget in (box, radio):
+        widget.setFocus()
+        qapp.processEvents()
+        assert widget.hasFocus()
+        image = widget.grab().toImage()
+        seen = {
+            image.pixelColor(x, y).name()
+            for x in range(image.width())
+            for y in range(image.height())
+        }
+        assert palette.accent.lower() not in seen
+        assert palette.accent_button.lower() not in seen
+        assert palette.text.lower() in seen  # the focus is still shown, in a neutral colour
+    frame.close()
+    qapp.setStyleSheet("")
+
+
+def test_the_tick_images_ship_with_the_application() -> None:
+    from syncforge.interfaces.desktop import theme
+
+    for path in (theme._CHECK, theme._PARTIAL):  # pyright: ignore[reportPrivateUsage]
+        assert Path(path).is_file() and path in stylesheet(LIGHT)
