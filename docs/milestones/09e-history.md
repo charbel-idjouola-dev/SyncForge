@@ -30,9 +30,16 @@ and closes it as completed, partial, cancelled, or failed (an error stops it; a 
 left open by a crash is closed as failed by the next one). Paths that only had their
 reference state updated are not listed.
 
+## Lab finding (2026-12-10)
+
+A file deleted from the computer is reported as "kept" (its copy stays on the
+drive) at every backup, so no backup ever looked unchanged and the line "Passages
+sans changement" never appeared. A kept copy is no longer a change, and it is now
+worded "supprimé de l'ordinateur, copie gardée".
+
 ## Tests
 
-535 tests. Counter-checks on 2026-12-09, 17 out of 17 caught:
+537 tests. Counter-checks on 2026-12-09 and 2026-12-10, 18 out of 18 caught:
 
 - the default period not 30 days;
 - a single quiet run grouped;
@@ -50,4 +57,5 @@ reference state updated are not listed.
 - a cancelled export writing a file;
 - the Restaurer link not wired;
 - the period not passed to the catalog;
-- the text report without the files of the problems.
+- the text report without the files of the problems;
+- a copy kept for a file deleted long ago counted as a change.

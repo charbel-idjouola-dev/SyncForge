@@ -113,3 +113,11 @@ def test_technical_report_is_json_with_the_details_asked_for() -> None:
     ]
     assert document["events"][1]["outcome"] == "problems"
     assert "files" not in document["events"][1]
+
+
+def test_a_copy_kept_for_a_file_deleted_long_ago_is_not_a_change() -> None:
+    """Lab of 09 e: a file deleted from the computer is "kept" at every backup."""
+    quiet = event(1, counts=(("kept", 1), ("unchanged", 5)))
+    assert quiet.quiet
+    lines = group_quiet([quiet, event(2, counts=(("kept", 1), ("unchanged", 5)))])
+    assert len(lines) == 1 and isinstance(lines[0], QuietRuns)

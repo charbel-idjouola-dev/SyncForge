@@ -203,7 +203,10 @@ COUNTED: dict[str, tuple[str, str]] = {
         "fichiers en cours de modification, non copiés",
     ),
     "error": ("erreur", "erreurs"),
-    "kept": ("fichier gardé", "fichiers gardés"),
+    "kept": (
+        "supprimé de l'ordinateur, copie gardée",
+        "supprimés de l'ordinateur, copies gardées",
+    ),
     "moved": ("fichier déplacé", "fichiers déplacés"),
     "trashed": ("mis à la corbeille", "mis à la corbeille"),
     "restored": ("fichier restauré", "fichiers restaurés"),

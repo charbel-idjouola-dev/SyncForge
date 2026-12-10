@@ -47,8 +47,9 @@ _DAYS = {Period.WEEK: 7, Period.MONTH: 30, Period.YEAR: 365}
 PROBLEM_COUNTS = frozenset({"error", "unstable", "blocked", "failed", "damaged", "missing"})
 """Counted items that mean something went wrong."""
 
-QUIET_COUNTS = frozenset({"unchanged", "identical", "verified"})
-"""Counted items that mean nothing had to change."""
+QUIET_COUNTS = frozenset({"unchanged", "identical", "verified", "kept"})
+"""Counted items that mean nothing had to change. ``kept``: a file deleted from the
+computer whose copy stays on the drive; said again at every backup (lab of 09 e)."""
 
 
 @dataclass(frozen=True, slots=True)

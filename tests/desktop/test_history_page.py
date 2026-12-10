@@ -192,3 +192,12 @@ def test_the_page_goes_to_restore(qapp: QApplication) -> None:
     assert went == [True]
     alone = HistoryPage(FakeHistory(), lambda: NOW)
     assert alone.restore_button.isHidden()
+
+
+def test_kept_copies_are_said_plainly() -> None:
+    from syncforge.interfaces.desktop import texts
+
+    quiet = event("op:k", 1, counts=(("kept", 1), ("unchanged", 5)))
+    assert texts.event_summary(quiet) == (
+        "Rien de changé (1 supprimé de l'ordinateur, copie gardée, 5 inchangés)"
+    )
