@@ -24,6 +24,7 @@ from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.cli.lab import lab_folder
 from syncforge.interfaces.desktop.background import Background, Runner, immediately
 from syncforge.interfaces.desktop.settings import load_settings
+from syncforge.interfaces.desktop.tray import tray_available
 from syncforge.interfaces.desktop.window import MainWindow
 
 
@@ -85,6 +86,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     background = Background()
     window, catalog = build_window(folder, default_probe(), background)
     try:
+        if tray_available():
+            app.setQuitOnLastWindowClosed(False)  # the cross hides; Quitter is in the tray menu
+            window.enable_tray()
         window.show()
         window.open_if_nothing_protected()
         return app.exec()
