@@ -16,6 +16,7 @@ from syncforge.application.ports.volumes import ProbedVolume, VolumeProbe
 from syncforge.infrastructure.catalog.database import open_catalog
 from syncforge.infrastructure.decisions import Decisions
 from syncforge.infrastructure.drives import load_drives
+from syncforge.infrastructure.first_run import FirstRun
 from syncforge.infrastructure.history import History
 from syncforge.infrastructure.overview import load_overview
 from syncforge.infrastructure.restoring import Restorer
@@ -62,6 +63,7 @@ def build_window(
             clock=clock,
         ),
         history=History(folder / "lab-catalog.sqlite3", clock=clock),
+        first_run=FirstRun(folder / "lab-catalog.sqlite3", probe, pc_store=folder, clock=clock),
         run=run,
         clock=clock,
         settings=load_settings(folder),
@@ -80,6 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     window, catalog = build_window(folder, default_probe(), background)
     try:
         window.show()
+        window.open_if_nothing_protected()
         return app.exec()
     finally:
         background.shutdown()

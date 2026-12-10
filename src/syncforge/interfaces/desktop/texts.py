@@ -7,6 +7,7 @@ built here so that it can be translated in one place.
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 
+from syncforge.application.first_run import DriveOption, DriveState, Simulation, Started
 from syncforge.application.history import (
     DetailLine,
     Details,
@@ -339,3 +340,109 @@ def history_report(
                 out.append(f"    … et {number(found.total - len(found.lines))} autres")
     out.append("")
     return "\n".join(out)
+
+
+# ----- First-run assistant (09 f) -------------------------------------------------------
+
+DRIVE_STATE = {
+    DriveState.READY: "prête",
+    DriveState.NEW: "nouvelle : SyncForge la préparera",
+    DriveState.NOT_REMOVABLE: "pas une clé amovible : SyncForge n'y écrit pas",
+    DriveState.READ_ONLY: "protégée en écriture",
+    DriveState.UNCERTAIN: "SyncForge n'est pas certain de son identité : il n'y écrit pas",
+}
+
+POLICY_CHOICE = {
+    SetPolicy.VERSIONED: (
+        "Sauvegarde avec versions (conseillé)",
+        "Chaque fichier est copié sur la clé. Quand il change, l'ancienne version y reste"
+        " gardée. Rien n'est jamais effacé de la clé.",
+    ),
+    SetPolicy.MIRROR: (
+        "Miroir",
+        "La clé suit exactement le dossier. Un fichier supprimé de l'ordinateur ne part"
+        " dans la corbeille de la clé qu'avec votre accord.",
+    ),
+    SetPolicy.TWO_WAY: (
+        "Synchronisation deux sens",
+        "Ce qui change d'un côté va de l'autre, pratique entre deux ordinateurs. Attention :"
+        " une erreur faite d'un côté passe aussi de l'autre (les anciennes versions restent"
+        " gardées et les conflits vous attendent).",
+    ),
+}
+
+
+def drive_choice(option: DriveOption) -> str:
+    name = f"« {option.label} »" if option.label else "Sans nom"
+    text = f"{name} ({option.mount_point}) — {DRIVE_STATE[option.state]}"
+    if option.usable and option.free_bytes is not None:
+        text += f" · {size(option.free_bytes)} libres"
+    return text
+
+
+def policy_name(policy: SetPolicy) -> str:
+    return POLICY_CHOICE[policy][0].removesuffix(" (conseillé)")
+
+
+def simulation_text(simulation: Simulation) -> list[str]:
+    lines = [
+        f"« {simulation.name} » : {policy_name(simulation.policy)}",
+        f"Vers : {simulation.destination}",
+        f"À copier vers la clé : {plural(simulation.files, 'fichier')},"
+        f" {size(simulation.bytes_to_copy)}",
+    ]
+    if simulation.from_drive:
+        already = plural(simulation.from_drive, "fichier")
+        lines.append(f"Déjà sur la clé, à copier vers l'ordinateur : {already}")
+    lines.append(
+        f"Place libre sur la clé : {size(simulation.free_bytes)}"
+        + (
+            " — c'est assez."
+            if simulation.enough_space
+            else f" — pas assez ({size(simulation.space_needed)} nécessaires avec la réserve)."
+        )
+    )
+    if simulation.unreadable:
+        lines.append(
+            f"{plural(len(simulation.unreadable), 'dossier illisible', 'dossiers illisibles')} :"
+            " il sera ignoré, le reste est copié."
+        )
+    if simulation.prepare_drive:
+        lines.append(
+            "La clé sera d'abord préparée : SyncForge y crée le dossier .syncforge."
+            " Vos fichiers sur la clé ne sont pas touchés, rien n'est formaté."
+        )
+    lines.append("Votre dossier est seulement lu : aucun de vos fichiers n'est modifié.")
+    return lines
+
+
+def started_text(started: Started) -> str:
+    if started.status == "cancelled":
+        head = "Copie arrêtée à votre demande."
+    elif started.done:
+        head = "C'est fait : votre dossier est protégé."
+    else:
+        head = "Terminé, mais des fichiers n'ont pas pu être copiés."
+    parts = [
+        head,
+        f"{plural(started.copied, 'fichier copié', 'fichiers copiés')} vers la clé"
+        f" ({size(started.bytes_copied)}).",
+    ]
+    if started.to_computer:
+        parts.append(
+            f"{plural(started.to_computer, 'fichier copié', 'fichiers copiés')} vers l'ordinateur."
+        )
+    if started.failed:
+        listed = ", ".join(started.failed[:5])
+        more = f" et {number(len(started.failed) - 5)} autres" if len(started.failed) > 5 else ""
+        parts.append(f"Non copiés : {listed}{more}. Ils seront retentés la prochaine fois.")
+    if started.status == "cancelled":
+        parts.append("Ce qui est copié est gardé ; le reste sera copié la prochaine fois.")
+    if started.recovery_problem:
+        parts.append(
+            "Les fichiers de secours de la clé n'ont pas pu être mis à jour :"
+            f" {started.recovery_problem}"
+        )
+    else:
+        parts.append("Les fichiers de secours de la clé sont à jour.")
+    return " ".join(parts)

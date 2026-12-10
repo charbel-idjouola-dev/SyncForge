@@ -16,6 +16,7 @@ from syncforge.application.overview import (
 )
 from syncforge.domain.enums import SetPolicy
 from syncforge.infrastructure.decisions import Decisions
+from syncforge.infrastructure.first_run import FirstRun
 from syncforge.infrastructure.history import History
 from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.desktop import window as window_module
@@ -63,6 +64,7 @@ def window(qapp: QApplication, tmp_path: Path) -> MainWindow:
         decisions=Decisions(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         restorer=Restorer(tmp_path / "c.sqlite3", NoDrives(), protection_root=tmp_path),
         history=History(tmp_path / "c.sqlite3"),
+        first_run=FirstRun(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(ThemeChoice.LIGHT),
@@ -81,10 +83,14 @@ def test_home_shows_folders_drives_and_decisions(window: MainWindow) -> None:
     assert any(text.startswith("Prochaine tâche automatique") for text in shown)
 
 
-def test_home_has_no_button_that_acts(window: MainWindow) -> None:
-    """09 a is read-only: the only button of the home page reads again."""
+def test_home_acts_only_through_the_assistant(window: MainWindow) -> None:
+    """The home page reads; its one acting button opens the assistant (09 f)."""
     buttons = window.home.findChildren(QPushButton)
-    assert [b.text() for b in buttons] == ["Actualiser"]
+    assert [b.text() for b in buttons] == ["Protéger un dossier", "Actualiser"]
+    window.home.protect_button.click()
+    assert window.assistant is not None and window.assistant.isVisible()
+    assert window.assistant.step == 0
+    window.assistant.reject()
 
 
 def test_refresh_reads_again(qapp: QApplication, tmp_path: Path) -> None:
@@ -100,6 +106,7 @@ def test_refresh_reads_again(qapp: QApplication, tmp_path: Path) -> None:
         decisions=Decisions(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         restorer=Restorer(tmp_path / "c.sqlite3", NoDrives(), protection_root=tmp_path),
         history=History(tmp_path / "c.sqlite3"),
+        first_run=FirstRun(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(),
@@ -162,6 +169,7 @@ def test_opening_supports_reads_the_drives(qapp: QApplication, tmp_path: Path) -
         decisions=Decisions(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         restorer=Restorer(tmp_path / "c.sqlite3", NoDrives(), protection_root=tmp_path),
         history=History(tmp_path / "c.sqlite3"),
+        first_run=FirstRun(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(),
@@ -181,3 +189,22 @@ def test_history_is_a_real_page_and_leads_to_restore(window: MainWindow) -> None
     window.history.restore_button.click()
     assert window.stack.currentWidget() is window.restore
     assert window.nav["Restaurer"].isChecked()
+
+
+def test_the_assistant_opens_by_itself_only_while_nothing_is_protected(
+    window: MainWindow,
+) -> None:
+    opened = window.open_if_nothing_protected()
+    assert opened is not None and opened.isVisible()
+    opened.reject()
+
+
+def test_the_assistant_does_not_open_by_itself_once_something_is_protected(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def protected(_: FirstRun) -> bool:
+        return False
+
+    monkeypatch.setattr(FirstRun, "nothing_protected", protected)
+    assert window.open_if_nothing_protected() is None
+    assert window.assistant is None

@@ -21,8 +21,10 @@ import syncforge
 from syncforge.application.drives import DrivesView
 from syncforge.application.overview import Overview
 from syncforge.infrastructure.decisions import Decisions
+from syncforge.infrastructure.first_run import FirstRun
 from syncforge.infrastructure.history import History
 from syncforge.infrastructure.restoring import Restorer
+from syncforge.interfaces.desktop.assistant import Assistant
 from syncforge.interfaces.desktop.background import Runner
 from syncforge.interfaces.desktop.decisions_page import DecisionsPage
 from syncforge.interfaces.desktop.drives_page import DrivesPage
@@ -55,6 +57,7 @@ class MainWindow(QMainWindow):
         decisions: Decisions,
         restorer: Restorer,
         history: History,
+        first_run: FirstRun,
         run: Runner,
         clock: Callable[[], datetime],
         settings: DisplaySettings,
@@ -79,7 +82,11 @@ class MainWindow(QMainWindow):
         menu.addWidget(label("SyncForge", "brand"))
         menu.addSpacing(16)
         self.stack = QStackedWidget()
-        self.home = HomePage(load, clock)
+        self._first_run = first_run
+        self._run = run
+        self._clock = clock
+        self.assistant: Assistant | None = None
+        self.home = HomePage(load, clock, on_protect=self.open_assistant)
         self.drives = DrivesPage(load_drives, clock)
         self.decisions = DecisionsPage(decisions, run, clock)
         self.restore = RestorePage(restorer, run, clock)
@@ -121,6 +128,18 @@ class MainWindow(QMainWindow):
         self.apply_theme()
         self.home.refresh()
         self.stack.setFocus()
+
+    def open_assistant(self) -> Assistant:
+        """The first-run assistant, over the window (it can be opened again later)."""
+        self.assistant = Assistant(
+            self._first_run, self._run, self._clock, on_done=self.home.refresh, parent=self
+        )
+        self.assistant.open()
+        return self.assistant
+
+    def open_if_nothing_protected(self) -> Assistant | None:
+        """At start: the assistant opens by itself while nothing is protected (D09.1)."""
+        return self.open_assistant() if self._first_run.nothing_protected() else None
 
     def show_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)

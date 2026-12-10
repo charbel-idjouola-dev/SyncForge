@@ -231,3 +231,18 @@ See `docs/milestones/09d-restore.md`.
   `interfaces/desktop/texts.py`.
 
 See `docs/milestones/09e-history.md`.
+
+## First-run assistant (milestone 09 f)
+
+- **Rules** (`application/first_run.py`): drive states (ready, new, not removable,
+  read-only, uncertain), the lab's names and places on the drive, the simulation
+  and its space check (with the engine's 64 MiB reserve), progress and stop request.
+- **Service** (`infrastructure/first_run.py`): lists the drives, checks the folder,
+  simulates without writing, then prepares a new drive (as `lab enroll`), records the
+  backup, mirror or synchronisation and runs its first copy with the engines of
+  milestones 04 and 06; the recovery files are rewritten at the end. Progress counts
+  the files read; a stop request stops after the file in progress.
+- **Window** (`interfaces/desktop/assistant.py`): five steps; it opens by itself while
+  nothing is protected and from the "Protéger un dossier" button of the Accueil page.
+
+See `docs/milestones/09f-first-run.md`.
