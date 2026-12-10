@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 from tests.desktop.test_assistant import Answers, Later
 from tests.integration.lab_world import FakeProbe, Session, drive
 
@@ -128,3 +128,51 @@ def test_stop_following_asks_first_then_resume(
     home.resume_buttons["Documents"].click()
     assert "Documents" in home.run_buttons and not home.resume_buttons
     assert "de nouveau suivi" in home.result_text.text()
+
+
+def test_deletions_are_named_and_wait_on_the_home_page(
+    qapp: QApplication, lab: Session, tmp_path: Path
+) -> None:
+    """Lab of 09 g: the file names in the outcome, and the waiting block refreshed."""
+    home, _, _ = make_home(qapp, lab, tmp_path)
+    (tmp_path / "Travail" / "lettre.txt").unlink()
+    home.run_all_button.click()
+    assert "1 fichier supprimé (lettre.txt) : rien n'est effacé" in home.result_text.text()
+    waiting = [
+        w.text()
+        for w in home.findChildren(QLabel)
+        if w.text().endswith("à décider dans la page Décisions") and w is not home.result_text
+    ]
+    assert waiting == [
+        "1 fichier supprimé de « Travail mirror » : à décider dans la page Décisions"
+    ]
+    assert home.headline.text() == "Des points demandent votre attention"
+    assert "1 point à voir" in home.headline_detail.text()
+    home.set_pending("Travail mirror", 0)  # Décisions found nothing left to decide
+    assert not home.pending and home.headline.text() == "Vos fichiers sont protégés"
+
+
+def test_the_outcome_can_be_put_away(qapp: QApplication, lab: Session, tmp_path: Path) -> None:
+    home, _, _ = make_home(qapp, lab, tmp_path)
+    home.run_buttons["Documents"].click()
+    assert home.result_box.isVisibleTo(home)
+    home.hide_result_button.click()
+    assert not home.result_box.isVisibleTo(home) and not home.result_text.text()
+    home.run_buttons["Documents"].click()
+    home.refresh_button.click()  # Actualiser puts away an outcome that may be stale
+    assert not home.result_box.isVisibleTo(home)
+
+
+def test_copy_all_sits_on_the_line_of_the_followed_folders(
+    qapp: QApplication, lab: Session, tmp_path: Path
+) -> None:
+    home, _, _ = make_home(qapp, lab, tmp_path)
+    home.resize(1000, 800)
+    home.show()
+    qapp.processEvents()
+    title = next(w for w in home.findChildren(QLabel) if w.text() == "Dossiers suivis")
+    title_y = title.mapTo(home, title.rect().center()).y()
+    button_y = home.run_all_button.mapTo(home, home.run_all_button.rect().center()).y()
+    assert abs(title_y - button_y) < 12
+    assert home.run_all_button.mapTo(home, home.run_all_button.rect().topLeft()).x() > 500
+    home.close()

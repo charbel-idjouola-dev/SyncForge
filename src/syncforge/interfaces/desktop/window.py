@@ -92,7 +92,7 @@ class MainWindow(QMainWindow):
             load, clock, on_protect=self.open_assistant, protections=protections, run=run
         )
         self.drives = DrivesPage(load_drives, clock)
-        self.decisions = DecisionsPage(decisions, run, clock)
+        self.decisions = DecisionsPage(decisions, run, clock, on_deletions=self.home.set_pending)
         self.restore = RestorePage(restorer, run, clock)
         self.history = HistoryPage(
             history, clock, go_restore=lambda: self.show_page(PAGES.index("Restaurer"))

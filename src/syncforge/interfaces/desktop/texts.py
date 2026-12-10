@@ -460,6 +460,11 @@ def stopped_state(folder: FolderFacts, now: datetime) -> str:
     )
 
 
+def pending_deletions(name: str, count: int) -> str:
+    deleted = plural(count, "fichier supprimé", "fichiers supprimés")
+    return f"{deleted} de « {name} » : à décider dans la page Décisions"
+
+
 def stop_following_text(folder: FolderFacts) -> str:
     return (
         f"SyncForge ne copiera plus « {folder.name} », ni depuis l'application ni par les"
@@ -480,7 +485,9 @@ def run_outcome(outcome: RunOutcome) -> str:
     parts = [
         head,
         f"{plural(outcome.copied, 'fichier copié', 'fichiers copiés')} vers la clé"
-        f" ({size(outcome.bytes_copied)}).",
+        f" ({size(outcome.bytes_copied)})."
+        if outcome.copied
+        else "Rien de nouveau à copier vers la clé.",
     ]
     if outcome.to_computer:
         parts.append(
@@ -494,7 +501,10 @@ def run_outcome(outcome: RunOutcome) -> str:
         parts.append(outcome.note)
     if outcome.deletions_waiting:
         deleted = plural(outcome.deletions_waiting, "fichier supprimé", "fichiers supprimés")
-        parts.append(f"{deleted} : rien n'est effacé, à décider dans la page Décisions.")
+        names = ", ".join(outcome.deleted[:5])
+        more = f" et {number(len(outcome.deleted) - 5)} autres" if len(outcome.deleted) > 5 else ""
+        listed = f" ({names}{more})" if names else ""
+        parts.append(f"{deleted}{listed} : rien n'est effacé, à décider dans la page Décisions.")
     if outcome.conflicts_waiting:
         parts.append(f"{plural(outcome.conflicts_waiting, 'conflit')} à trancher dans Décisions.")
     if outcome.recovery_problem:

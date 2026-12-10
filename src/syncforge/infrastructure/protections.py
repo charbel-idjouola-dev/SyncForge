@@ -142,6 +142,7 @@ class Protections:
             recovery_problem=problem,
             to_computer=outcome.to_computer,
             deletions_waiting=outcome.deletions_waiting,
+            deleted=outcome.deleted,
             conflicts_waiting=outcome.conflicts_waiting,
         )
 
@@ -160,11 +161,11 @@ class Protections:
         source_root = Path(backup_set.source_root)
         source = CountedFolder(source_root, label=source_root.name, progress=progress, side="pc")
         moves: tuple[tuple[RelativePath, RelativePath], ...] = ()
-        waiting = 0
+        deleted: tuple[str, ...] = ()
         if backup_set.policy is SetPolicy.MIRROR:
             plan = plan_mirror(source, catalog.tracked_files(backup_set.id))
             moves = tuple(plan.moves)
-            waiting = len(plan.deletions)
+            deleted = tuple(str(path) for path in plan.deletions)
         report = BackupEngine(
             catalog,
             clock=self._clock,
@@ -192,7 +193,8 @@ class Protections:
             failed=failed,
             note=report.note,
             recovery_problem=None,
-            deletions_waiting=waiting,
+            deletions_waiting=len(deleted),
+            deleted=deleted,
         )
 
     def _sync(
@@ -228,6 +230,7 @@ class Protections:
             status = "partial"
         else:
             status = "completed"
+        deletions = plan.of(SyncAction.DELETE_ON_KEY, SyncAction.DELETE_ON_PC)
         return RunOutcome(
             name=name,
             policy=SetPolicy.TWO_WAY,
@@ -238,6 +241,7 @@ class Protections:
             note=None,
             recovery_problem=None,
             to_computer=report.count(SyncAction.TO_PC),
-            deletions_waiting=len(plan.of(SyncAction.DELETE_ON_KEY, SyncAction.DELETE_ON_PC)),
+            deletions_waiting=len(deletions),
+            deleted=tuple(str(item.path) for item in deletions),
             conflicts_waiting=len(catalog.open_conflicts(pair.id)),
         )

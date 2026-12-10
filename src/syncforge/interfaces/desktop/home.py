@@ -69,6 +69,8 @@ class HomePage(QScrollArea):
         self.run_buttons: dict[str, QPushButton] = {}
         self.stop_buttons: dict[str, QPushButton] = {}
         self.resume_buttons: dict[str, QPushButton] = {}
+        self.pending: dict[str, int] = {}
+        """Deletions found by the last copy of a folder, waiting in Décisions."""
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
@@ -91,19 +93,10 @@ class HomePage(QScrollArea):
         else:
             self.protect_button.hide()
         header.addWidget(self.protect_button, 0, Qt.AlignmentFlag.AlignBottom)
-        self.run_all_button = QPushButton("Tout sauvegarder")
-        self.run_all_button.setObjectName("secondary")
-        self.run_all_button.setToolTip(
-            "Copier maintenant chaque dossier suivi dont la clé est branchée"
-        )
-        self.run_all_button.clicked.connect(self.run_all)
-        if protections is None:
-            self.run_all_button.hide()
-        header.addWidget(self.run_all_button, 0, Qt.AlignmentFlag.AlignBottom)
         self.refresh_button = QPushButton("Actualiser")
         self.refresh_button.setObjectName("secondary")
         self.refresh_button.setToolTip("Relire le catalogue et les supports branchés")
-        self.refresh_button.clicked.connect(self.refresh)
+        self.refresh_button.clicked.connect(self.refresh_by_hand)
         header.addWidget(self.refresh_button, 0, Qt.AlignmentFlag.AlignBottom)
         outer.addLayout(header)
 
@@ -122,11 +115,28 @@ class HomePage(QScrollArea):
         outer.addWidget(self.run_box)
         self.result_text = label("", wrap=True)
         self.result_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.result_box = card(self.result_text)
+        self.hide_result_button = _small("Masquer")
+        self.hide_result_button.setToolTip("Masquer ce bilan")
+        self.hide_result_button.clicked.connect(self.hide_result)
+        result = QHBoxLayout()
+        result.addWidget(self.result_text, 1)
+        result.addWidget(self.hide_result_button, 0, Qt.AlignmentFlag.AlignTop)
+        self.result_box = card(result)
         self.result_box.hide()
         outer.addWidget(self.result_box)
 
-        outer.addWidget(label("Dossiers suivis", "section"))
+        followed_row = QHBoxLayout()
+        followed_row.addWidget(label("Dossiers suivis", "section"), 1)
+        self.run_all_button = QPushButton("Tout sauvegarder")
+        self.run_all_button.setObjectName("secondary")
+        self.run_all_button.setToolTip(
+            "Copier maintenant chaque dossier suivi dont la clé est branchée"
+        )
+        self.run_all_button.clicked.connect(self.run_all)
+        if protections is None:
+            self.run_all_button.hide()
+        followed_row.addWidget(self.run_all_button)
+        outer.addLayout(followed_row)
         self.folders = QGridLayout()
         self.folders.setSpacing(14)
         outer.addLayout(self.folders)
@@ -155,10 +165,13 @@ class HomePage(QScrollArea):
             when = texts.moment(overview.next_automatic_run, now)
             self.next_run.setText(f"Prochaine tâche automatique {when}")
 
-        self.headline.setText(texts.HEADLINE[overview.protection])
-        self.headline.setObjectName(
-            "good" if overview.protection is Protection.PROTECTED else "warning"
-        )
+        followed_names = {f.name for f in overview.folders if not f.stopped}
+        self.pending = {n: c for n, c in self.pending.items() if n in followed_names}
+        protection = overview.protection
+        if protection is Protection.PROTECTED and self.pending:
+            protection = Protection.ATTENTION
+        self.headline.setText(texts.HEADLINE[protection])
+        self.headline.setObjectName("good" if protection is Protection.PROTECTED else "warning")
         self.headline.setStyleSheet("font-size: 13pt;")
         drive_count = len(overview.drives)
         followed = [folder for folder in overview.folders if not folder.stopped]
@@ -169,8 +182,9 @@ class HomePage(QScrollArea):
         )
         if stopped:
             detail += f" · {texts.plural(stopped, 'suivi arrêté', 'suivis arrêtés')}"
-        if overview.attention:
-            detail += f" · {texts.plural(len(overview.attention), 'point')} à voir"
+        points = len(overview.attention) + len(self.pending)
+        if points:
+            detail += f" · {texts.plural(points, 'point')} à voir"
         if overview.protection is Protection.NOTHING and not stopped:
             detail = "Aucun dossier n'est encore suivi par SyncForge."
         self.headline_detail.setText(detail)
@@ -197,7 +211,11 @@ class HomePage(QScrollArea):
             self.attention.addWidget(
                 card(label(texts.attention(item), wrap=True), name="attention")
             )
-        if not overview.attention:
+        for name, count in sorted(self.pending.items()):
+            self.attention.addWidget(
+                card(label(texts.pending_deletions(name, count), wrap=True), name="attention")
+            )
+        if not overview.attention and not self.pending:
             self.attention.addWidget(label("Rien à décider pour l'instant.", "muted"))
         self.attention.addStretch(1)
         self.style().unpolish(self.headline)
@@ -312,6 +330,7 @@ class HomePage(QScrollArea):
         name = self.running
         if isinstance(result, RunOutcome):
             self._outcomes.append(texts.run_outcome(result))
+            self.set_pending(result.name, result.deletions_waiting, refresh=False)
         elif isinstance(result, SyncForgeError):
             self._outcomes.append(f"« {name} » : {result.message}")
         elif isinstance(result, Exception):
@@ -340,6 +359,24 @@ class HomePage(QScrollArea):
         self._stop.request()
         self.stop_run_button.setEnabled(False)
         self._show_progress()
+
+    def set_pending(self, name: str, count: int, *, refresh: bool = True) -> None:
+        """Deletions of a folder waiting in Décisions, as last seen (a copy or Décisions)."""
+        if count:
+            self.pending[name] = count
+        else:
+            self.pending.pop(name, None)
+        if refresh:
+            self.refresh()
+
+    def hide_result(self) -> None:
+        self.result_box.hide()
+        self.result_text.clear()
+
+    def refresh_by_hand(self) -> None:
+        """Actualiser: read again, and put away the last outcome (it may be stale)."""
+        self.hide_result()
+        self.refresh()
 
     def _say(self, text: str) -> None:
         self.result_text.setText(text)

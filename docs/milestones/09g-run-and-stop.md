@@ -19,6 +19,22 @@ in the Décisions page.
   arrêté … : les copies restent sur « X », restaurables" and offers **Reprendre le
   suivi**.
 
+## After the lab (2026-12-10)
+
+Owner's remarks, all taken:
+
+- "Tout sauvegarder" sits on the line of "Dossiers suivis".
+- The outcome has a "Masquer" button; "Actualiser" also puts it away, since it may be
+  stale (for example after the drive was unplugged).
+- Deletions found are named in the outcome (five at most, then "et N autres").
+- They also appear in "En attente de votre décision" and count as a point to see.
+  The Décisions page keeps this up to date: when it searches a folder, and after it
+  sends files to the trash.
+- Nothing new to copy reads "Rien de nouveau à copier vers la clé".
+
+Not tested by the owner yet: stopping a copy in progress (covered by the automatic
+tests only).
+
 ## Rules
 
 - Same protections as the lab: only the folder's own drive, removable, writable and
@@ -39,8 +55,9 @@ else changes; resuming removes the row.
 
 ## Tests
 
-568 tests. Counter-checks on 2026-12-10, 16 out of 16 caught (one missed at first, a
-stopped folder still raising alerts: a test was added):
+572 tests. Counter-checks on 2026-12-10, 16 out of 16 caught (one missed at first, a
+stopped folder still raising alerts: a test was added), then 9 out of 9 on the
+changes after the lab:
 
 - a stopped folder copied by the application;
 - mirror deletions sent to the trash;

@@ -26,6 +26,8 @@ class RunOutcome:
     """Two-way: files copied from the drive to the computer."""
     deletions_waiting: int = 0
     """Deletions found but left to the Decisions page."""
+    deleted: tuple[str, ...] = ()
+    """Their paths, in the folder."""
     conflicts_waiting: int = 0
 
     @property
