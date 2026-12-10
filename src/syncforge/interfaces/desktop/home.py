@@ -1,4 +1,7 @@
-"""Home page: the state of protection at a glance (UI-07, D09.2). Reads only."""
+"""Home page: the state of protection at a glance (UI-07, D09.2).
+
+It reads only; its one acting button opens the first-run assistant (09 f).
+"""
 
 from collections.abc import Callable
 from datetime import datetime
@@ -28,6 +31,8 @@ class HomePage(QScrollArea):
         load: Callable[[], Overview],
         clock: Callable[[], datetime],
         parent: QWidget | None = None,
+        *,
+        on_protect: Callable[[], object] | None = None,
     ) -> None:
         super().__init__(parent)
         self._load = load
@@ -46,6 +51,14 @@ class HomePage(QScrollArea):
         self.next_run = label("", "muted", wrap=True)
         titles.addWidget(self.next_run)
         header.addLayout(titles, 1)
+        self.protect_button = QPushButton("Protéger un dossier")
+        self.protect_button.setObjectName("primary")
+        self.protect_button.setToolTip("Ouvrir l'assistant : un dossier, une clé, une protection")
+        if on_protect is not None:
+            self.protect_button.clicked.connect(on_protect)
+        else:
+            self.protect_button.hide()
+        header.addWidget(self.protect_button, 0, Qt.AlignmentFlag.AlignBottom)
         self.refresh_button = QPushButton("Actualiser")
         self.refresh_button.setObjectName("secondary")
         self.refresh_button.setToolTip("Relire le catalogue et les supports branchés")
