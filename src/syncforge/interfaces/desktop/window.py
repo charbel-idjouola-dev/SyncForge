@@ -23,6 +23,7 @@ from syncforge.application.overview import Overview
 from syncforge.infrastructure.decisions import Decisions
 from syncforge.infrastructure.first_run import FirstRun
 from syncforge.infrastructure.history import History
+from syncforge.infrastructure.protections import Protections
 from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.desktop.assistant import Assistant
 from syncforge.interfaces.desktop.background import Runner
@@ -58,6 +59,7 @@ class MainWindow(QMainWindow):
         restorer: Restorer,
         history: History,
         first_run: FirstRun,
+        protections: Protections,
         run: Runner,
         clock: Callable[[], datetime],
         settings: DisplaySettings,
@@ -86,9 +88,11 @@ class MainWindow(QMainWindow):
         self._run = run
         self._clock = clock
         self.assistant: Assistant | None = None
-        self.home = HomePage(load, clock, on_protect=self.open_assistant)
+        self.home = HomePage(
+            load, clock, on_protect=self.open_assistant, protections=protections, run=run
+        )
         self.drives = DrivesPage(load_drives, clock)
-        self.decisions = DecisionsPage(decisions, run, clock)
+        self.decisions = DecisionsPage(decisions, run, clock, on_deletions=self.home.set_pending)
         self.restore = RestorePage(restorer, run, clock)
         self.history = HistoryPage(
             history, clock, go_restore=lambda: self.show_page(PAGES.index("Restaurer"))

@@ -18,6 +18,7 @@ from syncforge.domain.enums import SetPolicy
 from syncforge.infrastructure.decisions import Decisions
 from syncforge.infrastructure.first_run import FirstRun
 from syncforge.infrastructure.history import History
+from syncforge.infrastructure.protections import Protections
 from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.desktop import window as window_module
 from syncforge.interfaces.desktop.app import NoDrives, build_window
@@ -65,6 +66,7 @@ def window(qapp: QApplication, tmp_path: Path) -> MainWindow:
         restorer=Restorer(tmp_path / "c.sqlite3", NoDrives(), protection_root=tmp_path),
         history=History(tmp_path / "c.sqlite3"),
         first_run=FirstRun(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
+        protections=Protections(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(ThemeChoice.LIGHT),
@@ -83,11 +85,19 @@ def test_home_shows_folders_drives_and_decisions(window: MainWindow) -> None:
     assert any(text.startswith("Prochaine tâche automatique") for text in shown)
 
 
-def test_home_acts_only_through_the_assistant(window: MainWindow) -> None:
-    """The home page reads; its one acting button opens the assistant (09 f)."""
-    buttons = window.home.findChildren(QPushButton)
-    assert [b.text() for b in buttons] == ["Protéger un dossier", "Actualiser"]
-    window.home.protect_button.click()
+def test_home_acts_through_the_assistant_and_the_folder_buttons(window: MainWindow) -> None:
+    """09 f: the assistant; 09 g: copy now, stop, resume. Nothing else acts."""
+    home = window.home
+    shown = sorted(b.text() for b in home.findChildren(QPushButton) if b.isVisibleTo(home))
+    assert shown == sorted(
+        ["Protéger un dossier", "Tout sauvegarder", "Actualiser"]
+        + ["Sauvegarder maintenant", "Arrêter le suivi"] * 2
+    )
+    # The sample drive is not recognised here: nothing can be copied now.
+    assert not home.run_all_button.isEnabled()
+    assert not any(b.isEnabled() for b in home.run_buttons.values())
+    assert all(b.isEnabled() for b in home.stop_buttons.values())
+    home.protect_button.click()
     assert window.assistant is not None and window.assistant.isVisible()
     assert window.assistant.step == 0
     window.assistant.reject()
@@ -107,6 +117,7 @@ def test_refresh_reads_again(qapp: QApplication, tmp_path: Path) -> None:
         restorer=Restorer(tmp_path / "c.sqlite3", NoDrives(), protection_root=tmp_path),
         history=History(tmp_path / "c.sqlite3"),
         first_run=FirstRun(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
+        protections=Protections(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(),
@@ -170,6 +181,7 @@ def test_opening_supports_reads_the_drives(qapp: QApplication, tmp_path: Path) -
         restorer=Restorer(tmp_path / "c.sqlite3", NoDrives(), protection_root=tmp_path),
         history=History(tmp_path / "c.sqlite3"),
         first_run=FirstRun(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
+        protections=Protections(tmp_path / "c.sqlite3", NoDrives(), pc_store=tmp_path),
         run=immediately,
         clock=lambda: NOW,
         settings=DisplaySettings(),

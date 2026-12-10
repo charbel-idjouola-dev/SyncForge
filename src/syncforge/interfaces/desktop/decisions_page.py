@@ -78,8 +78,11 @@ class DecisionsPage(QScrollArea):
         confirm: Confirm = ask,
         opener: Callable[[Path], None] = open_file,
         copies: Path | None = None,
+        on_deletions: Callable[[str, int], object] | None = None,
     ) -> None:
         super().__init__()
+        self._on_deletions = on_deletions
+        """Told how many deletions of a folder wait, each time it is known (09 g)."""
         self._service = service
         self._run = run
         self._clock = clock
@@ -319,6 +322,8 @@ class DecisionsPage(QScrollArea):
         self._start(work, None, then=done)
 
     def _show_proposal(self, proposal: DeletionProposal) -> None:
+        if self._on_deletions is not None:
+            self._on_deletions(proposal.folder, len(proposal.deletions))
         found = self._found[proposal.folder]
         clear(found)
         self._proposals[proposal.folder] = proposal
@@ -410,7 +415,11 @@ class DecisionsPage(QScrollArea):
         def work() -> object:
             return self._service.apply(proposal, chosen)
 
-        self._start(work, f"« {proposal.folder} » : passage terminé.")
+        def told(result: object) -> None:
+            if self._on_deletions is not None and isinstance(result, Outcome) and result.done:
+                self._on_deletions(proposal.folder, len(proposal.deletions) - len(chosen))
+
+        self._start(work, f"« {proposal.folder} » : passage terminé.", after=told)
 
     # ----- Running ----------------------------------------------------------------------
 
@@ -420,6 +429,7 @@ class DecisionsPage(QScrollArea):
         success: str | None,
         *,
         then: Callable[[object], None] | None = None,
+        after: Callable[[object], None] | None = None,
     ) -> None:
         self.busy = True
         self._enable(False)
@@ -440,6 +450,8 @@ class DecisionsPage(QScrollArea):
                 self._enable(True)
                 then(result)
                 return
+            if after is not None:
+                after(result)
             self.refresh()
             if isinstance(result, Outcome) and not result.done:
                 detail = f"{result.message}"

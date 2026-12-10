@@ -102,6 +102,7 @@ from syncforge.engines.scanner import Scanner
 from syncforge.engines.two_way import TwoWaySync
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
+from syncforge.infrastructure.catalog.following import SqliteFollowing
 from syncforge.infrastructure.catalog.integrity import SqliteIntegrityCatalog
 from syncforge.infrastructure.catalog.recovery import SqliteRecoveryReader
 from syncforge.infrastructure.catalog.restores import SqliteRestoreLog
@@ -417,6 +418,9 @@ def _run_set(
         return REFUSED
     if backup_set is not None and backup_set.destination_volume_id != result.volume_id:
         lab.say(f"{name!r} belongs to another drive.")
+        return REFUSED
+    if backup_set is not None and SqliteFollowing(lab.catalog).is_stopped(backup_set.id):
+        lab.say(f"{name!r} is stopped in the application: resume it there first.")
         return REFUSED
     source_root = Path(backup_set.source_root) if backup_set else source_path.resolve()
     source = LocalVolumeAdapter(source_root, new_volume_id(), label=folder)
@@ -1008,8 +1012,12 @@ def command_run_due(lab: Lab) -> int:
         lab.say("Nothing is due.")
         return OK
     code = OK
+    stopped = SqliteFollowing(lab.catalog).stopped()
     for task in due:
         name = _task_name(lab, task)
+        if task.set_id in stopped or task.pair_id in stopped:
+            lab.say(f"{name}: stopped in the application, not run.")
+            continue
         found = _drive_of(lab, task.volume_id)
         if found is None:
             lab.say(f"{name}: due, but its drive is not connected. It runs when the drive is.")
@@ -1102,6 +1110,9 @@ def command_sync(lab: Lab, folder: str, target: str, *, automatic: bool = False)
     pair = catalog.find_pair(name)
     if pair is not None and pair.volume_id != result.volume_id:
         lab.say(f"{name!r} belongs to another drive.")
+        return REFUSED
+    if pair is not None and SqliteFollowing(lab.catalog).is_stopped(pair.id):
+        lab.say(f"{name!r} is stopped in the application: resume it there first.")
         return REFUSED
     if pair is None:
         if automatic:

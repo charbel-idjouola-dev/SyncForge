@@ -246,3 +246,20 @@ See `docs/milestones/09e-history.md`.
   nothing is protected and from the "Protéger un dossier" button of the Accueil page.
 
 See `docs/milestones/09f-first-run.md`.
+
+## Copy now, stop following (milestone 09 g)
+
+- **Catalog v10**: table `stopped_protections` (`infrastructure/catalog/following.py`).
+  A stopped backup, mirror or synchronisation is never copied, by the application,
+  the lab (`backup`, `mirror`, `sync` refuse it) or an automatic task (`run-due`
+  skips it); its copies, its files list and its history stay, restorable. Resuming
+  removes the mark.
+- **Service** (`infrastructure/protections.py`): `run_now` copies a followed folder on
+  its own drive with the engines of milestones 04 and 06, as the lab does; deletions
+  are never applied (they wait in Décisions); the recovery files are rewritten.
+- **Accueil**: "Sauvegarder maintenant", "Arrêter le suivi" (after a confirmation) or
+  "Reprendre le suivi" on each card; "Tout sauvegarder" copies, one after the other,
+  every followed folder whose drive is connected; a stop button stops after the file
+  in progress and skips the folders still waiting. A stopped folder raises no alert.
+
+See `docs/milestones/09g-run-and-stop.md`.

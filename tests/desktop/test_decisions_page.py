@@ -35,6 +35,7 @@ def page_for(
     *,
     run: Callable[[Callable[[], object], Done], None] = immediately,
     opened: list[Path] | None = None,
+    told: list[tuple[str, int]] | None = None,
 ) -> DecisionsPage:
     service = Decisions(
         tmp_path / "lab.sqlite3", probe, pc_store=tmp_path / "store", clock=lambda: lab.now
@@ -46,6 +47,7 @@ def page_for(
         confirm=answers,
         opener=(opened.append if opened is not None else lambda _: None),
         copies=tmp_path / "copies",
+        on_deletions=(lambda name, count: told.append((name, count))) if told is not None else None,
     )
     page.refresh()
     return page
@@ -239,3 +241,16 @@ def test_nothing_to_decide(qapp: QApplication, lab: Session, tmp_path: Path) -> 
     page = page_for(lab, tmp_path, FakeProbe(), Answers())
     assert "Aucun conflit." in labels(page)
     assert "Aucun miroir ni dossier dans les deux sens." in labels(page)
+
+
+def test_the_home_page_is_told_what_waits(
+    qapp: QApplication, lab: Session, tmp_path: Path, mirror: FakeProbe
+) -> None:
+    """09 g: the Accueil's waiting block follows what Décisions finds and applies."""
+    told: list[tuple[str, int]] = []
+    page = page_for(lab, tmp_path, mirror, Answers(), told=told)
+    button(page, "Chercher les suppressions").click()
+    assert told == [("Photos mirror", 2)]
+    {b.text().split()[0]: b for b in page.findChildren(QCheckBox)}["b.jpg"].setChecked(False)
+    button(page, "Envoyer à la corbeille").click()
+    assert told[-1] == ("Photos mirror", 1)
