@@ -102,6 +102,7 @@ from syncforge.engines.scanner import Scanner
 from syncforge.engines.two_way import TwoWaySync
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
+from syncforge.infrastructure.catalog.exclusions import SqliteExclusions
 from syncforge.infrastructure.catalog.following import SqliteFollowing
 from syncforge.infrastructure.catalog.integrity import SqliteIntegrityCatalog
 from syncforge.infrastructure.catalog.recovery import SqliteRecoveryReader
@@ -111,6 +112,7 @@ from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
 from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
+from syncforge.infrastructure.exclusions import ExcludingFolder, without_excluded
 from syncforge.infrastructure.platform.common.connected import (
     adapter_for,
     identify_connected,
@@ -423,11 +425,12 @@ def _run_set(
         lab.say(f"{name!r} is stopped in the application: resume it there first.")
         return REFUSED
     source_root = Path(backup_set.source_root) if backup_set else source_path.resolve()
-    source = LocalVolumeAdapter(source_root, new_volume_id(), label=folder)
+    rules = SqliteExclusions(lab.catalog).rules(backup_set.id) if backup_set else ()
+    source = ExcludingFolder(source_root, new_volume_id(), label=folder, rules=rules)
     plan: MirrorPlan | None = None
     if mirror:
         tracked = catalog.tracked_files(backup_set.id) if backup_set else {}
-        plan = plan_mirror(source, tracked)
+        plan = plan_mirror(source, without_excluded(tracked, rules))
         _say_plan(lab, plan)
     if backup_set is None and automatic:
         lab.say(f"{name!r} does not exist any more: run it by hand once.")

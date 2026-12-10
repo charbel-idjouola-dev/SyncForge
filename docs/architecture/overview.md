@@ -275,3 +275,18 @@ See `docs/milestones/09g-run-and-stop.md`.
   hidden. Without a notification area the application behaves as before.
 
 See `docs/milestones/09h-tray.md`.
+
+## Exclusions and the plan before a copy (milestone 09 i)
+
+- **Rules** (`application/exclusions.py`): a name or pattern matches anywhere in the
+  folder, a path matches that sub-folder; case ignored; unsafe rules refused.
+- **Catalog v11**: table `exclusion_rules` (backups and mirrors only).
+- **Applied** wherever a backup or mirror reads its folder: the lab (so `run-due`),
+  "Sauvegarder maintenant", and the Décisions page. `ExcludingFolder` never lists an
+  excluded file; files known from earlier runs are filtered the same way, so an
+  excluded copy is never taken for a deletion. Old copies stay, restorable.
+- **Plan** (`Protections.preview`): what a copy would do, computed without writing
+  (new, modified, moved, deleted, to the computer, conflicts, size against free space).
+- **Accueil**: "Voir avant" and "Exclusions" on each card (`folder_dialogs.py`).
+
+See `docs/milestones/09i-rules-and-plan.md`.

@@ -19,7 +19,7 @@ from syncforge.application.history import (
     QuietRuns,
 )
 from syncforge.application.overview import AttentionItem, AttentionKind, FolderFacts, Protection
-from syncforge.application.protections import RunOutcome
+from syncforge.application.protections import RunOutcome, RunPlan
 from syncforge.domain.enums import SetPolicy, SpaceLevel
 
 MONTHS = (
@@ -513,3 +513,72 @@ def run_outcome(outcome: RunOutcome) -> str:
             f" {outcome.recovery_problem}"
         )
     return " ".join(parts)
+
+
+# ----- Plan before a copy, exclusion rules (09 i) -------------------------------------------
+
+
+def _some(paths: Sequence[str], limit: int = 5) -> str:
+    shown = ", ".join(paths[:limit])
+    more = f" et {number(len(paths) - limit)} autres" if len(paths) > limit else ""
+    return f" ({shown}{more})"
+
+
+def plan_text(plan: RunPlan) -> list[str]:
+    """Lines of the plan window, in the order a person reads them."""
+    lines: list[str] = []
+    if plan.new:
+        lines.append(f"Nouveaux, copiés vers la clé : {number(len(plan.new))}{_some(plan.new)}")
+    if plan.modified:
+        lines.append(
+            f"Modifiés, copiés vers la clé : {number(len(plan.modified))}{_some(plan.modified)}"
+            " — l'ancienne version reste sur la clé"
+        )
+    if plan.moved:
+        moves = [f"{old} → {new}" for old, new in plan.moved]
+        lines.append(f"Déplacés ou renommés : {number(len(moves))}{_some(moves, 3)}")
+    if plan.to_computer:
+        lines.append(
+            f"Copiés de la clé vers l'ordinateur : {number(len(plan.to_computer))}"
+            f"{_some(plan.to_computer)} — l'ancien fichier de l'ordinateur est d'abord mis à l'abri"
+        )
+    if plan.deleted:
+        if plan.policy is SetPolicy.VERSIONED:
+            after = "leurs copies restent sur la clé"
+        else:
+            after = "rien n'est effacé : à décider dans la page Décisions"
+        deleted = f"{number(len(plan.deleted))}{_some(plan.deleted)}"
+        lines.append(f"Supprimés de l'ordinateur : {deleted} — {after}")
+    if plan.deleted_on_drive:
+        lines.append(
+            f"Supprimés de la clé : {number(len(plan.deleted_on_drive))}"
+            f"{_some(plan.deleted_on_drive)}"
+            " — rien n'est effacé : à décider dans la page Décisions"
+        )
+    if plan.conflicts:
+        lines.append(f"{plural(plan.conflicts, 'conflit')} à trancher dans la page Décisions")
+    if plan.nothing_to_copy:
+        lines.append("Rien de nouveau à copier.")
+    lines.append(f"Sans changement : {plural(plan.unchanged, 'fichier')}")
+    space = "c'est assez" if plan.enough_space else "ce n'est PAS assez : libérez de la place"
+    lines.append(
+        f"À copier : {size(plan.bytes_to_copy)} · place libre sur la clé :"
+        f" {size(plan.free_bytes)} — {space}"
+    )
+    if plan.rules:
+        lines.append(f"Exclusions appliquées : {', '.join(plan.rules)}")
+    if plan.unreadable:
+        unreadable = f"{number(len(plan.unreadable))}{_some(plan.unreadable, 3)}"
+        lines.append(f"Dossiers illisibles, ignorés : {unreadable}")
+    lines.append("Rien n'a encore été écrit.")
+    return lines
+
+
+RULES_EXPLANATION = (
+    "Un fichier exclu n'est plus copié. Ce qui a déjà été copié reste sur la clé,"
+    " restaurable, et n'est jamais proposé à la suppression. Un nom ou un modèle"
+    " (« *.tmp », « node_modules ») vaut partout dans le dossier ; un chemin"
+    " (« Brouillons/Anciens ») vaut pour ce sous-dossier et tout ce qu'il contient."
+)
+
+TWO_WAY_RULES = "Exclusions : pas encore possibles pour une synchronisation deux sens"

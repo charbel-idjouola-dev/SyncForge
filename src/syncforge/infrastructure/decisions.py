@@ -33,9 +33,11 @@ from syncforge.engines.mirror import MirrorPlan, plan_mirror
 from syncforge.engines.two_way import TwoWaySync
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import open_catalog
+from syncforge.infrastructure.catalog.exclusions import SqliteExclusions
 from syncforge.infrastructure.catalog.following import SqliteFollowing
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
+from syncforge.infrastructure.exclusions import ExcludingFolder, without_excluded
 from syncforge.infrastructure.platform.common.connected import (
     adapter_for,
     identify_connected,
@@ -273,10 +275,12 @@ class Decisions:
             if backup_set is not None and backup_set.policy is SetPolicy.MIRROR:
                 _followed(db, backup_set.id, folder)
                 self._writable(db, backup_set.destination_volume_id, folder)
-                source = LocalVolumeAdapter(
-                    Path(backup_set.source_root), new_volume_id(), label=folder
+                rules = SqliteExclusions(db).rules(backup_set.id)
+                source = ExcludingFolder(
+                    Path(backup_set.source_root), new_volume_id(), label=folder, rules=rules
                 )
-                plan = plan_mirror(source, SqliteBackupCatalog(db).tracked_files(backup_set.id))
+                tracked = SqliteBackupCatalog(db).tracked_files(backup_set.id)
+                plan = plan_mirror(source, without_excluded(tracked, rules))
                 return DeletionProposal(
                     folder,
                     SetPolicy.MIRROR,
@@ -338,8 +342,11 @@ class Decisions:
         )
         report = engine.run(
             backup_set,
-            LocalVolumeAdapter(
-                Path(backup_set.source_root), new_volume_id(), label=backup_set.name
+            ExcludingFolder(
+                Path(backup_set.source_root),
+                new_volume_id(),
+                label=backup_set.name,
+                rules=SqliteExclusions(db).rules(backup_set.id),
             ),
             adapter_for(probed),
             result,
