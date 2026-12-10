@@ -118,3 +118,22 @@ def test_a_task_never_run_or_late_is_due_now() -> None:
     assert next_run((ScheduleFacts(None, timedelta(days=1)),), NOW) == NOW
     late = ScheduleFacts(NOW - timedelta(days=3), timedelta(days=1))
     assert next_run((late,), NOW) == NOW
+
+
+def test_a_folder_no_longer_followed_asks_for_nothing() -> None:
+    """09 g: never copied, failing or in conflict, a stopped folder raises no alert."""
+    stopped = FolderFacts(
+        "Ancien",
+        SetPolicy.TWO_WAY,
+        "C:\\Ancien",
+        "KEY",
+        None,
+        "failed",
+        open_conflicts=2,
+        stopped_at=NOW - timedelta(days=1),
+    )
+    followed = FolderFacts("Docs", SetPolicy.VERSIONED, "C:\\Docs", "KEY", NOW, "completed")
+    alone = summarise((stopped,), (), (), NOW)
+    assert alone.attention == () and alone.protection is Protection.NOTHING
+    both = summarise((stopped, followed), (), (), NOW)
+    assert both.attention == () and both.protection is Protection.PROTECTED

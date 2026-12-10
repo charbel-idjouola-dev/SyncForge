@@ -50,6 +50,14 @@ class FolderFacts:
     """Result of the last run (``completed``, ``partial``, ``failed``...), if known."""
     open_conflicts: int = 0
     automatic_every: timedelta | None = None
+    drive_connected: bool = False
+    """Its drive is connected and recognised with certainty: it can be copied now."""
+    stopped_at: datetime | None = None
+    """When the person stopped following it (09 g); ``None`` while followed."""
+
+    @property
+    def stopped(self) -> bool:
+        return self.stopped_at is not None
 
     @property
     def last_run_failed(self) -> bool:
@@ -127,6 +135,8 @@ def summarise(
 ) -> Overview:
     attention: list[AttentionItem] = []
     for folder in folders:
+        if folder.stopped:
+            continue  # nothing is expected of a folder no longer followed
         if folder.open_conflicts:
             attention.append(
                 AttentionItem(AttentionKind.CONFLICT, folder.name, folder.open_conflicts)
@@ -147,7 +157,7 @@ def summarise(
             )
         if level in (SpaceLevel.WARNING, SpaceLevel.CRITICAL):
             attention.append(AttentionItem(AttentionKind.SPACE, drive.label))
-    if not folders:
+    if not any(not folder.stopped for folder in folders):
         protection = Protection.NOTHING
     elif attention:
         protection = Protection.ATTENTION

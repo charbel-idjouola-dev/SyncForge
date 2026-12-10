@@ -28,6 +28,7 @@ def card(*children: QWidget | QLayout, name: str = "card") -> QFrame:
 def clear(layout: QLayout) -> None:
     while (item := layout.takeAt(0)) is not None:
         if (widget := item.widget()) is not None:
+            widget.hide()  # gone at once, even before Qt deletes it
             widget.deleteLater()
         elif (inner := item.layout()) is not None:
             clear(inner)

@@ -19,6 +19,7 @@ from syncforge.application.history import (
     QuietRuns,
 )
 from syncforge.application.overview import AttentionItem, AttentionKind, FolderFacts, Protection
+from syncforge.application.protections import RunOutcome
 from syncforge.domain.enums import SetPolicy, SpaceLevel
 
 MONTHS = (
@@ -85,7 +86,7 @@ def size(count: int) -> str:
     for unit in ("octets", "Ko", "Mo", "Go"):
         if value < 1024 or unit == "Go":
             if unit == "octets":
-                return f"{int(value)} octets"
+                return "1 octet" if count == 1 else f"{int(value)} octets"
             return f"{value:.1f} {unit}".replace(".", ",")
         value /= 1024
     raise AssertionError("unreachable")
@@ -445,4 +446,60 @@ def started_text(started: Started) -> str:
         )
     else:
         parts.append("Les fichiers de secours de la clé sont à jour.")
+    return " ".join(parts)
+
+
+# ----- Copy now, stop following (09 g) ------------------------------------------------------
+
+
+def stopped_state(folder: FolderFacts, now: datetime) -> str:
+    assert folder.stopped_at is not None
+    return (
+        f"Suivi arrêté {moment(folder.stopped_at, now)} : les copies restent sur"
+        f" « {folder.drive_label} », restaurables"
+    )
+
+
+def stop_following_text(folder: FolderFacts) -> str:
+    return (
+        f"SyncForge ne copiera plus « {folder.name} », ni depuis l'application ni par les"
+        " tâches automatiques.\n\n"
+        f"Rien n'est effacé : les copies restent sur la clé « {folder.drive_label} »,"
+        " restaurables depuis la page Restaurer, et l'historique reste visible.\n\n"
+        "Vous pourrez reprendre le suivi à tout moment."
+    )
+
+
+def run_outcome(outcome: RunOutcome) -> str:
+    if outcome.status == "cancelled":
+        head = f"« {outcome.name} » : copie arrêtée à votre demande."
+    elif outcome.done:
+        head = f"« {outcome.name} » : c'est à jour."
+    else:
+        head = f"« {outcome.name} » : terminé, mais des fichiers n'ont pas pu être copiés."
+    parts = [
+        head,
+        f"{plural(outcome.copied, 'fichier copié', 'fichiers copiés')} vers la clé"
+        f" ({size(outcome.bytes_copied)}).",
+    ]
+    if outcome.to_computer:
+        parts.append(
+            f"{plural(outcome.to_computer, 'fichier copié', 'fichiers copiés')} vers l'ordinateur."
+        )
+    if outcome.failed:
+        listed = ", ".join(outcome.failed[:5])
+        more = f" et {number(len(outcome.failed) - 5)} autres" if len(outcome.failed) > 5 else ""
+        parts.append(f"Non copiés : {listed}{more}. Ils seront retentés la prochaine fois.")
+    if outcome.note:
+        parts.append(outcome.note)
+    if outcome.deletions_waiting:
+        deleted = plural(outcome.deletions_waiting, "fichier supprimé", "fichiers supprimés")
+        parts.append(f"{deleted} : rien n'est effacé, à décider dans la page Décisions.")
+    if outcome.conflicts_waiting:
+        parts.append(f"{plural(outcome.conflicts_waiting, 'conflit')} à trancher dans Décisions.")
+    if outcome.recovery_problem:
+        parts.append(
+            "Les fichiers de secours de la clé n'ont pas pu être mis à jour :"
+            f" {outcome.recovery_problem}"
+        )
     return " ".join(parts)

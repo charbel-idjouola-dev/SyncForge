@@ -16,6 +16,7 @@ from syncforge.domain.identifiers import VolumeId
 from syncforge.domain.schedules import Schedule
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import from_micros
+from syncforge.infrastructure.catalog.following import SqliteFollowing
 from syncforge.infrastructure.catalog.integrity import SqliteIntegrityCatalog
 from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
@@ -59,6 +60,10 @@ def load_overview(db: sqlite3.Connection, probe: VolumeProbe, now: datetime) -> 
     def every(match: Schedule) -> bool:
         return match.kind is not ScheduleKind.VERIFY
 
+    stopped = SqliteFollowing(db).stopped()
+    schedules = [s for s in schedules if s.set_id not in stopped and s.pair_id not in stopped]
+    connected, _ = connected_drives(registry, probe)
+    ready = {volume for volume, here in connected.items() if here.certain}
     folders: list[FolderFacts] = []
     for backup_set in SqliteBackupCatalog(db).list_sets():
         done_at, result = _last_operation(db, str(backup_set.id))
@@ -72,6 +77,8 @@ def load_overview(db: sqlite3.Connection, probe: VolumeProbe, now: datetime) -> 
                 last_done_at=done_at,
                 last_result=result,
                 automatic_every=None if task is None else task.period,
+                drive_connected=backup_set.destination_volume_id in ready,
+                stopped_at=stopped.get(backup_set.id),
             )
         )
     sync = SqliteSyncCatalog(db)
@@ -87,11 +94,12 @@ def load_overview(db: sqlite3.Connection, probe: VolumeProbe, now: datetime) -> 
                 last_result=None if task is None else task.last_status,
                 open_conflicts=len(sync.open_conflicts(pair.id)),
                 automatic_every=None if task is None else task.period,
+                drive_connected=pair.volume_id in ready,
+                stopped_at=stopped.get(pair.id),
             )
         )
     folders.sort(key=lambda folder: folder.name.casefold())
 
-    connected, _ = connected_drives(registry, probe)
     integrity = SqliteIntegrityCatalog(db)
     drives: list[DriveFacts] = []
     for record in records:

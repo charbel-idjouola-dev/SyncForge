@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
+from uuid import UUID
 
 import syncforge
 from syncforge.application.errors import SyncForgeError
@@ -32,6 +33,7 @@ from syncforge.engines.mirror import MirrorPlan, plan_mirror
 from syncforge.engines.two_way import TwoWaySync
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import open_catalog
+from syncforge.infrastructure.catalog.following import SqliteFollowing
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
 from syncforge.infrastructure.platform.common.connected import (
@@ -170,7 +172,10 @@ class Decisions:
             drives = self._drives(db)
             sync = SqliteSyncCatalog(db)
             views: list[ConflictView] = []
+            stopped = SqliteFollowing(db).stopped()
             for pair in sync.list_pairs():
+                if pair.id in stopped:
+                    continue
                 here = drives.get(pair.volume_id)
                 for path in sorted(sync.open_conflicts(pair.id), key=str):
                     drive_state = None
@@ -241,6 +246,7 @@ class Decisions:
         """Mirrors and two-way folders, the only ones that may propagate a deletion."""
         with self._db() as db:
             drives = self._drives(db)
+            stopped = SqliteFollowing(db).stopped()
             views = [
                 FolderView(
                     s.name,
@@ -249,13 +255,14 @@ class Decisions:
                     s.destination_volume_id in drives,
                 )
                 for s in SqliteBackupCatalog(db).list_sets()
-                if s.policy is SetPolicy.MIRROR
+                if s.policy is SetPolicy.MIRROR and s.id not in stopped
             ]
             views += [
                 FolderView(
                     p.name, SetPolicy.TWO_WAY, self._label(db, p.volume_id), p.volume_id in drives
                 )
                 for p in SqliteSyncCatalog(db).list_pairs()
+                if p.id not in stopped
             ]
         return sorted(views, key=lambda v: v.name.casefold())
 
@@ -264,6 +271,7 @@ class Decisions:
         with self._db() as db:
             backup_set = SqliteBackupCatalog(db).find_set(folder)
             if backup_set is not None and backup_set.policy is SetPolicy.MIRROR:
+                _followed(db, backup_set.id, folder)
                 self._writable(db, backup_set.destination_volume_id, folder)
                 source = LocalVolumeAdapter(
                     Path(backup_set.source_root), new_volume_id(), label=folder
@@ -384,6 +392,7 @@ class Decisions:
         pair = SqliteSyncCatalog(db).find_pair(name)
         if pair is None:
             raise NotPossible(f"No synchronisation named {name!r}.")
+        _followed(db, pair.id, name)
         return pair
 
     @staticmethod
@@ -391,7 +400,13 @@ class Decisions:
         backup_set = SqliteBackupCatalog(db).find_set(name)
         if backup_set is None or backup_set.policy is not SetPolicy.MIRROR:
             raise NotPossible(f"No mirror named {name!r}.")
+        _followed(db, backup_set.id, name)
         return backup_set
+
+
+def _followed(db: sqlite3.Connection, protection_id: UUID, name: str) -> None:
+    if SqliteFollowing(db).is_stopped(protection_id):
+        raise NotPossible(f"{name!r} is no longer followed: resume it from the Accueil page.")
 
 
 def _state(path: Path) -> FileState | None:

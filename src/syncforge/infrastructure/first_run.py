@@ -72,7 +72,7 @@ class _Count:
     unreadable: tuple[str, ...]
 
 
-class _Counted(LocalVolumeAdapter):
+class CountedFolder(LocalVolumeAdapter):
     """A folder whose reads are counted, to show the progress of the first copy."""
 
     def __init__(self, root: Path, *, label: str, progress: Progress, side: str) -> None:
@@ -330,7 +330,7 @@ class FirstRun:
             cancellation=stop,
         ).run(
             backup_set,
-            _Counted(folder, label=folder.name, progress=progress, side="pc"),
+            CountedFolder(folder, label=folder.name, progress=progress, side="pc"),
             adapter_for(probed),
             result,
         )
@@ -370,8 +370,8 @@ class FirstRun:
             name, pc_root=str(folder), volume_id=result.volume_id, key_root=place, at=self._clock()
         )
         engine = TwoWaySync(catalog, clock=self._clock, cancellation=stop)
-        pc = _Counted(folder, label=name, progress=progress, side="pc")
-        key = _Counted(Path(probed.mount_point), label=name, progress=progress, side="key")
+        pc = CountedFolder(folder, label=name, progress=progress, side="pc")
+        key = CountedFolder(Path(probed.mount_point), label=name, progress=progress, side="key")
         plan = engine.plan(
             pair, LocalVolumeAdapter(folder, new_volume_id(), label=name), adapter_for(probed)
         )

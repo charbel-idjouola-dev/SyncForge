@@ -380,6 +380,14 @@ CREATE TABLE sync_run_items (
 CREATE INDEX sync_run_items_by_run ON sync_run_items (run_id);
 """
 
+SCHEMA_V10 = """
+CREATE TABLE stopped_protections (
+    protection_id TEXT PRIMARY KEY CHECK (length(protection_id) = 36),
+    kind TEXT NOT NULL CHECK (kind IN ('set', 'pair')),
+    stopped_at INTEGER NOT NULL
+) STRICT;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V1,
     SCHEMA_V2,
@@ -390,5 +398,6 @@ MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V7,
     SCHEMA_V8,
     SCHEMA_V9,
+    SCHEMA_V10,
 )
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)
