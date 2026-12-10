@@ -180,3 +180,46 @@ def test_a_drive_of_uncertain_identity_is_never_written(
             Choice(documents, key.mount_point, SetPolicy.VERSIONED), Progress(), StopRequest()
         )
     assert sorted(p.name for p in Path(key.mount_point).rglob("*")) == [".syncforge", "volume.json"]
+
+
+def test_a_backup_and_a_mirror_of_the_same_folder_stay_apart(
+    lab: Session, tmp_path: Path, documents: Path
+) -> None:
+    """Lab of 09 f: one folder, two protections. Each writes only in its own place."""
+    key = drive(tmp_path / "D")
+    probe = FakeProbe(key)
+    setup = service(tmp_path, probe, lab)
+    for policy in (SetPolicy.VERSIONED, SetPolicy.MIRROR):
+        assert setup.start(
+            Choice(documents, key.mount_point, policy), Progress(), StopRequest()
+        ).done
+    root = Path(key.mount_point)
+    backup, mirror = (
+        root / "SyncForge Backups" / "Documents",
+        root / "SyncForge Mirrors" / "Documents",
+    )
+    catalog = SqliteBackupCatalog(lab.catalog)
+    sets = {s.name: s for s in catalog.list_sets()}
+    assert set(sets) == {"Documents", "Documents mirror"}
+    assert sets["Documents"].id != sets["Documents mirror"].id
+    assert sets["Documents"].source_root == sets["Documents mirror"].source_root
+
+    # A file deleted from the computer, its deletion confirmed in the mirror:
+    # only the mirror's copy goes to the mirror's trash; the backup keeps its copy.
+    (documents / "lettre.txt").unlink()
+    (documents / "Factures" / "janvier.txt").write_text("janvier v2", encoding="utf-8")
+    lab.answer = "YES"
+    assert lab("mirror", str(documents), key.mount_point, probe=probe) == OK
+    assert lab("backup", str(documents), key.mount_point, probe=probe) == OK
+    assert not (mirror / "lettre.txt").exists()
+    assert [p.parent.name for p in mirror.rglob("lettre*.txt")] == ["SyncForge Trash"]
+    assert (backup / "lettre.txt").read_text(encoding="utf-8") == "bonjour"
+    # Each keeps the old version of the modified file in its own folder.
+    for place in (backup, mirror):
+        (old,) = (place / "SyncForge Versions").rglob("janvier*.txt")
+        assert old.read_text(encoding="utf-8") == "janvier!"
+        assert (place / "Factures" / "janvier.txt").read_text(encoding="utf-8") == "janvier v2"
+    # Nothing of one protection is written in the other's folder.
+    assert not list(backup.rglob("SyncForge Trash"))
+    tracked = catalog.tracked_files(sets["Documents"].id)
+    assert {str(p) for p in tracked} == {"lettre.txt", "Factures/janvier.txt"}

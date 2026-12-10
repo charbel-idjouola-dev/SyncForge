@@ -34,9 +34,18 @@ simulation and a confirmation, the first copy runs in the assistant.
   lab continues what the assistant started.
 - The recovery files on the drive are rewritten after the first copy.
 
+## One folder, several protections
+
+A folder can be protected in several ways (a backup and a mirror, for example): each
+protection has its own record in the catalog, its own list of files and its own
+folder on the drive, where its versions and its trash also go. Only the same way
+twice is refused. Lab question of 2026-12-10, answered by a dedicated test: a file
+deleted from the computer and confirmed in the mirror goes to the mirror's trash
+only; the backup keeps its copy; each keeps its old versions in its own folder.
+
 ## Tests
 
-555 tests. Counter-checks on 2026-12-10, 16 out of 16 caught:
+556 tests. Counter-checks on 2026-12-10, 16 out of 16 caught:
 
 - the mirror not named as in the lab;
 - a fixed disk offered;
