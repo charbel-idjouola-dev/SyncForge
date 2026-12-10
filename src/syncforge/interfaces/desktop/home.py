@@ -70,6 +70,11 @@ class HomePage(QScrollArea):
         self.stop_buttons: dict[str, QPushButton] = {}
         self.resume_buttons: dict[str, QPushButton] = {}
         self.pending: dict[str, int] = {}
+        self.on_changed: Callable[[], object] | None = None
+        """Told when the state shown changes: a refresh, a copy that progresses (09 h)."""
+        self.on_finished: Callable[[list[str]], object] | None = None
+        """Told at the end of a copy, with what needs a look (empty when all went well)."""
+        self._problems: list[str] = []
         """Deletions found by the last copy of a folder, waiting in Décisions."""
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -221,6 +226,8 @@ class HomePage(QScrollArea):
         self.style().unpolish(self.headline)
         self.style().polish(self.headline)
         self._enable()
+        if self.on_changed is not None:
+            self.on_changed()
 
     def _folder(self, folder: FolderFacts, now: datetime) -> QWidget:
         top = QHBoxLayout()
@@ -305,6 +312,7 @@ class HomePage(QScrollArea):
             return
         self._queue = list(names)
         self._outcomes = []
+        self._problems = []
         self._stop = StopRequest()
         self.result_box.hide()
         self._next()
@@ -330,11 +338,17 @@ class HomePage(QScrollArea):
         name = self.running
         if isinstance(result, RunOutcome):
             self._outcomes.append(texts.run_outcome(result))
+            if result.status != "cancelled" and (
+                not result.done or result.deletions_waiting or result.conflicts_waiting
+            ):
+                self._problems.append(texts.run_outcome(result))
             self.set_pending(result.name, result.deletions_waiting, refresh=False)
         elif isinstance(result, SyncForgeError):
             self._outcomes.append(f"« {name} » : {result.message}")
+            self._problems.append(self._outcomes[-1])
         elif isinstance(result, Exception):
             self._outcomes.append(f"« {name} » : erreur inattendue ({result}).")
+            self._problems.append(self._outcomes[-1])
         self._next()
 
     def _finish(self) -> None:
@@ -345,6 +359,8 @@ class HomePage(QScrollArea):
         self.result_text.setText("\n".join(self._outcomes))
         self.result_box.setVisible(bool(self._outcomes))
         self.refresh()
+        if self.on_finished is not None:
+            self.on_finished(list(self._problems))
 
     def _show_progress(self) -> None:
         if self.running is None:
@@ -353,6 +369,8 @@ class HomePage(QScrollArea):
         waiting = f" · encore {len(self._queue)} après" if self._queue else ""
         stopping = " · arrêt demandé" if self._stop.is_cancellation_requested else ""
         self.run_text.setText(f"Copie de « {self.running} » en cours… {read}{waiting}{stopping}")
+        if self.on_changed is not None:
+            self.on_changed()
 
     def stop_run(self) -> None:
         """Stop after the file in progress; the folders still waiting are not copied."""

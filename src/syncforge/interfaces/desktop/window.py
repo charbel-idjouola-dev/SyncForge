@@ -1,11 +1,12 @@
 """Main window: menu on the left, pages on the right (D09.7 comes later)."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -27,7 +28,7 @@ from syncforge.infrastructure.protections import Protections
 from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.desktop.assistant import Assistant
 from syncforge.interfaces.desktop.background import Runner
-from syncforge.interfaces.desktop.decisions_page import DecisionsPage
+from syncforge.interfaces.desktop.decisions_page import DecisionsPage, ask
 from syncforge.interfaces.desktop.drives_page import DrivesPage
 from syncforge.interfaces.desktop.history_page import HistoryPage
 from syncforge.interfaces.desktop.home import HomePage
@@ -35,6 +36,7 @@ from syncforge.interfaces.desktop.pages import SettingsPage
 from syncforge.interfaces.desktop.restore_page import RestorePage
 from syncforge.interfaces.desktop.settings import DisplaySettings, save_settings
 from syncforge.interfaces.desktop.theme import Palette, ThemeChoice, resolve, stylesheet
+from syncforge.interfaces.desktop.tray import ICON, TrayIcon
 from syncforge.interfaces.desktop.widgets import label
 
 PAGES = ("Accueil", "Restaurer", "Décisions", "Supports", "Historique", "Réglages")
@@ -88,6 +90,12 @@ class MainWindow(QMainWindow):
         self._run = run
         self._clock = clock
         self.assistant: Assistant | None = None
+        self.tray: TrayIcon | None = None
+        self._quitting = False
+        self._quit_pending = False
+        self._quit_app: Callable[[], object] = QApplication.quit
+        self._confirm_quit: Callable[[str, str], bool] = ask
+        self.setWindowIcon(QIcon(str(ICON)))
         self.home = HomePage(
             load, clock, on_protect=self.open_assistant, protections=protections, run=run
         )
@@ -170,6 +178,119 @@ class MainWindow(QMainWindow):
             app.setStyleSheet(stylesheet(self.palette_in_use))
 
     def set_theme(self, choice: ThemeChoice) -> None:
-        self.settings = DisplaySettings(theme=choice)
+        self.settings = replace(self.settings, theme=choice)
         save_settings(self._settings_folder, self.settings)
         self.apply_theme()
+
+    # ----- The icon near the clock (09 h) --------------------------------------------------
+
+    @property
+    def busy(self) -> bool:
+        """A copy, a restore or a decision is being carried out."""
+        assistant = self.assistant is not None and self.assistant.running
+        return (
+            self.home.running is not None or assistant or self.decisions.busy or self.restore.busy
+        )
+
+    def enable_tray(
+        self,
+        *,
+        quit_app: Callable[[], object] = QApplication.quit,
+        confirm: Callable[[str, str], bool] = ask,
+    ) -> TrayIcon:
+        """From now on the cross hides the window; SyncForge stays near the clock."""
+        self._quit_app = quit_app
+        self._confirm_quit = confirm
+        self.tray = TrayIcon(
+            open_window=self.open_window,
+            run_all=self.run_all_from_tray,
+            can_run_all=lambda: self.home.run_all_button.isEnabled(),
+            quit_app=self.request_quit,
+            parent=self,
+        )
+        self.home.on_changed = self.update_tray
+        self.settings_page.offer_notification_test(self.test_notification)
+        self.home.on_finished = self.copy_finished
+        self.update_tray()
+        self.tray.show()
+        return self.tray
+
+    def test_notification(self) -> None:
+        if self.tray is not None:
+            self.tray.notify(
+                "SyncForge : essai",
+                "Les notifications fonctionnent : SyncForge pourra vous prévenir.",
+            )
+
+    def open_window(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self.home.refresh()
+
+    def run_all_from_tray(self) -> None:
+        self.home.refresh()  # the drives may have changed while the window was hidden
+        self.home.run_all()
+
+    def update_tray(self) -> None:
+        if self.tray is None:
+            return
+        if self.home.running is not None:
+            self.tray.set_tooltip(self.home.run_text.text())
+        else:
+            self.tray.set_tooltip(self.home.headline.text())
+
+    def copy_finished(self, problems: list[str]) -> None:
+        """A notification only when something needs a look, and only if the window is hidden."""
+        if self.tray is None or not problems or (self.isVisible() and not self.isMinimized()):
+            return
+        self.tray.notify("SyncForge : à vérifier", "\n".join(problems)[:400])
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.tray is None or self._quitting:
+            super().closeEvent(event)
+            return
+        event.ignore()
+        self.hide()
+        if not self.settings.tray_hint_shown:
+            self.tray.notify(
+                "SyncForge reste près de l'horloge",
+                "Il continue ici. Pour le fermer : clic droit sur son icône, puis Quitter.",
+            )
+            self.settings = replace(self.settings, tray_hint_shown=True)
+            save_settings(self._settings_folder, self.settings)
+
+    def request_quit(self) -> None:
+        """Quit; a copy in progress is never cut in silence (D09.7)."""
+        if self._quit_pending:
+            return
+        if not self.busy:
+            self._finish_quit()
+            return
+        self.open_window()
+        if self.home.running is not None:
+            text = (
+                f"La copie de « {self.home.running} » est en cours. SyncForge l'arrêtera après"
+                " le fichier en cours, puis se fermera. Ce qui est copié est gardé."
+            )
+        else:
+            text = "Une opération est en cours. SyncForge se fermera dès qu'elle sera finie."
+        if not self._confirm_quit("Quitter SyncForge ?", text):
+            return
+        if self.home.running is not None:
+            self.home.stop_run()
+        self._quit_pending = True
+        self._wait_to_quit()
+
+    def _wait_to_quit(self) -> None:
+        if self.busy:
+            QTimer.singleShot(300, self._wait_to_quit)
+            return
+        self._finish_quit()
+
+    def _finish_quit(self) -> None:
+        self._quitting = True
+        if self.tray is not None:
+            self.tray.hide()
+        self.close()
+        self._quit_app()

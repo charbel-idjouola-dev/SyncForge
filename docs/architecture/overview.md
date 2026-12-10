@@ -263,3 +263,15 @@ See `docs/milestones/09f-first-run.md`.
   in progress and skips the folders still waiting. A stopped folder raises no alert.
 
 See `docs/milestones/09g-run-and-stop.md`.
+
+## The icon near the clock (milestone 09 h)
+
+- `interfaces/desktop/tray.py`: the icon (`assets/syncforge.svg`, also the window's
+  icon), its menu (Ouvrir SyncForge, Tout sauvegarder, Quitter) and notifications.
+- `MainWindow.enable_tray()`: the cross hides the window (a bubble says so once,
+  remembered in `desktop-settings.json`); "Quitter" during a copy asks, stops after
+  the file in progress and quits once nothing is running (D09.7); a notification
+  appears at the end of a copy only when something needs a look and the window is
+  hidden. Without a notification area the application behaves as before.
+
+See `docs/milestones/09h-tray.md`.
