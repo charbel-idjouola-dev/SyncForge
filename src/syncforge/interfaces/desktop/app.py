@@ -16,6 +16,7 @@ from syncforge.application.ports.volumes import ProbedVolume, VolumeProbe
 from syncforge.infrastructure.catalog.database import open_catalog
 from syncforge.infrastructure.decisions import Decisions
 from syncforge.infrastructure.drives import load_drives
+from syncforge.infrastructure.history import History
 from syncforge.infrastructure.overview import load_overview
 from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.cli.lab import lab_folder
@@ -60,6 +61,7 @@ def build_window(
             protection_root=folder / "Restore protection",
             clock=clock,
         ),
+        history=History(folder / "lab-catalog.sqlite3", clock=clock),
         run=run,
         clock=clock,
         settings=load_settings(folder),

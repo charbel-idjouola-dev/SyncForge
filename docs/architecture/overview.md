@@ -213,3 +213,21 @@ See `docs/milestones/09c-decisions.md`.
 - **Page** (`interfaces/desktop/restore_page.py`).
 
 See `docs/milestones/09d-restore.md`.
+
+## Historique page (milestone 09 e)
+
+- **Journal of two-way synchronisations** (schema v9, `sync_runs` and
+  `sync_run_items`): `TwoWaySync.run` opens a run, then closes it as completed,
+  partial, cancelled or failed (an error, or a run left open by a crash) with what it
+  did to each path. Only new tables: nothing existing is rewritten.
+- **Choices** (`application/history.py`): the event shape, the periods (30 days by
+  default), the filters, the grouping of runs in a row that changed nothing, the
+  clustering of clean-up deletions, the JSON report.
+- **Reading** (`infrastructure/history.py`): backups, mirrors and restores
+  (`operations`), synchronisations, conflicts decided by a person (not those that
+  went away by themselves), drive checks, clean-ups and drive events. Read only,
+  except the report the person saves.
+- **Page** (`interfaces/desktop/history_page.py`); wording and the text report in
+  `interfaces/desktop/texts.py`.
+
+See `docs/milestones/09e-history.md`.

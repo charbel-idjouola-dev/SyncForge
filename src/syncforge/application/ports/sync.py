@@ -1,11 +1,12 @@
 """Catalog side of two-way synchronisation (D02.4, D02.6)."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from syncforge.domain.enums import ConflictChoice
+from syncforge.domain.enums import ConflictChoice, SyncAction
 from syncforge.domain.identifiers import SyncPairId, VolumeId
 from syncforge.domain.paths import RelativePath
 from syncforge.domain.sync import SyncBase, SyncConflict
@@ -35,6 +36,16 @@ class KeptCopy:
     kind: str
     """``version`` or ``trash``."""
     kept_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SyncRunItem:
+    """What one synchronisation run did with one path, kept for the history."""
+
+    path: RelativePath
+    action: SyncAction
+    done: bool
+    note: str | None = None
 
 
 class SyncCatalog(Protocol):
@@ -68,3 +79,18 @@ class SyncCatalog(Protocol):
     def kept(self, pair_id: SyncPairId) -> list[KeptCopy]: ...
 
     def mark_kept_deleted(self, kept_id: UUID, *, at: datetime) -> None: ...
+
+    def begin_run(self, pair_id: SyncPairId, *, at: datetime) -> UUID:
+        """Open the journal of a run; a run left open by a crash is closed as failed."""
+        ...
+
+    def finish_run(
+        self,
+        run_id: UUID,
+        *,
+        status: str,
+        items: Sequence[SyncRunItem],
+        bytes_copied: int,
+        note: str | None,
+        at: datetime,
+    ) -> None: ...

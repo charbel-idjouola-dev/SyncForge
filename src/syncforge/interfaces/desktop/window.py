@@ -21,21 +21,20 @@ import syncforge
 from syncforge.application.drives import DrivesView
 from syncforge.application.overview import Overview
 from syncforge.infrastructure.decisions import Decisions
+from syncforge.infrastructure.history import History
 from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.desktop.background import Runner
 from syncforge.interfaces.desktop.decisions_page import DecisionsPage
 from syncforge.interfaces.desktop.drives_page import DrivesPage
+from syncforge.interfaces.desktop.history_page import HistoryPage
 from syncforge.interfaces.desktop.home import HomePage
-from syncforge.interfaces.desktop.pages import SettingsPage, coming_page
+from syncforge.interfaces.desktop.pages import SettingsPage
 from syncforge.interfaces.desktop.restore_page import RestorePage
 from syncforge.interfaces.desktop.settings import DisplaySettings, save_settings
 from syncforge.interfaces.desktop.theme import Palette, ThemeChoice, resolve, stylesheet
 from syncforge.interfaces.desktop.widgets import label
 
 PAGES = ("Accueil", "Restaurer", "Décisions", "Supports", "Historique", "Réglages")
-COMING = {
-    "Historique": "Les versions d'un fichier et tout ce qui a été fait.",
-}
 
 
 def system_is_dark() -> bool | None:
@@ -55,6 +54,7 @@ class MainWindow(QMainWindow):
         load_drives: Callable[[], DrivesView],
         decisions: Decisions,
         restorer: Restorer,
+        history: History,
         run: Runner,
         clock: Callable[[], datetime],
         settings: DisplaySettings,
@@ -83,6 +83,9 @@ class MainWindow(QMainWindow):
         self.drives = DrivesPage(load_drives, clock)
         self.decisions = DecisionsPage(decisions, run, clock)
         self.restore = RestorePage(restorer, run, clock)
+        self.history = HistoryPage(
+            history, clock, go_restore=lambda: self.show_page(PAGES.index("Restaurer"))
+        )
         self.settings_page = SettingsPage(settings.theme, self.set_theme)
         self.nav: dict[str, QPushButton] = {}
         group = QButtonGroup(self)
@@ -98,7 +101,7 @@ class MainWindow(QMainWindow):
             elif name == "Restaurer":
                 page = self.restore
             else:
-                page = coming_page(name, COMING[name])
+                page = self.history
             self.stack.addWidget(page)
             button = QPushButton(name)
             button.setObjectName("nav")
@@ -131,6 +134,8 @@ class MainWindow(QMainWindow):
             self.decisions.refresh()
         elif current is self.restore:
             self.restore.refresh()
+        elif current is self.history:
+            self.history.refresh()
 
     @property
     def palette_in_use(self) -> Palette:

@@ -1,12 +1,13 @@
 """SQLite storage of two-way synchronisation pairs, bases and conflicts."""
 
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import PurePosixPath
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
 from syncforge.application.errors import CatalogError, InvalidOperationError
-from syncforge.application.ports.sync import KeptCopy, SyncPair
+from syncforge.application.ports.sync import KeptCopy, SyncPair, SyncRunItem
 from syncforge.domain.enums import ConflictChoice, SetPolicy
 from syncforge.domain.identifiers import (
     FileId,
@@ -231,6 +232,51 @@ class SqliteSyncCatalog:
             )
             for kept_id, path, copy_path, sha, size, kind, kept_at in rows
         ]
+
+    # ----- Journal of the runs (history) -------------------------------------------
+
+    def begin_run(self, pair_id: SyncPairId, *, at: datetime) -> UUID:
+        run_id = uuid4()
+        moment = to_micros(at)
+        with guarded_transaction(self._db):
+            self._db.execute(
+                "UPDATE sync_runs SET status = 'failed', finished_at = ?,"
+                " note = 'Interrupted: SyncForge stopped during this synchronisation.'"
+                " WHERE pair_id = ? AND status = 'running'",
+                (moment, str(pair_id)),
+            )
+            self._db.execute(
+                "INSERT INTO sync_runs (id, pair_id, started_at, status)"
+                " VALUES (?, ?, ?, 'running')",
+                (str(run_id), str(pair_id), moment),
+            )
+        return run_id
+
+    def finish_run(
+        self,
+        run_id: UUID,
+        *,
+        status: str,
+        items: Sequence[SyncRunItem],
+        bytes_copied: int,
+        note: str | None,
+        at: datetime,
+    ) -> None:
+        if status == "running":
+            raise InvalidOperationError("A finished synchronisation needs a final status.")
+        with guarded_transaction(self._db):
+            updated = self._db.execute(
+                "UPDATE sync_runs SET status = ?, finished_at = ?, bytes_copied = ?, note = ?"
+                " WHERE id = ? AND status = 'running'",
+                (status, to_micros(at), bytes_copied, note, str(run_id)),
+            )
+            if updated.rowcount != 1:
+                raise InvalidOperationError("This synchronisation is not running any more.")
+            self._db.executemany(
+                "INSERT INTO sync_run_items (run_id, path, action, done, note)"
+                " VALUES (?, ?, ?, ?, ?)",
+                [(str(run_id), str(i.path), str(i.action), int(i.done), i.note) for i in items],
+            )
 
     def mark_kept_deleted(self, kept_id: UUID, *, at: datetime) -> None:
         with guarded_transaction(self._db):

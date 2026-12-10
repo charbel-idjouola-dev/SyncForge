@@ -38,6 +38,7 @@ def k(value: str) -> RelativePath:
 
 class World:
     def __init__(self, db: sqlite3.Connection) -> None:
+        self.db = db
         self.now = T0
         self.volume_id = new_volume_id()
         SqliteVolumeRegistry(db).enrol(
@@ -396,3 +397,50 @@ def test_recovery_sets_of_a_pair(world: World) -> None:
     a = next(f for f in recovery.files if str(f.path) == "a.txt")
     assert [c.kind for c in a.copies] == [CopyKind.VERSION, CopyKind.CURRENT]
     assert a.copies[-1].modified_time_ns == world.key.stat(k("a.txt")).modified_time_ns
+
+
+def runs(world: World) -> list[tuple[str, int]]:
+    return [
+        (str(status), int(count))
+        for status, count in world.db.execute(
+            "SELECT r.status, count(i.id) FROM sync_runs r"
+            " LEFT JOIN sync_run_items i ON i.run_id = r.id"
+            " GROUP BY r.id ORDER BY r.started_at"
+        ).fetchall()
+    ]
+
+
+def test_every_run_is_written_in_the_history(world: World) -> None:
+    world.pc.add_file(p("a.txt"), b"alpha 2")
+    world.sync()
+    world.sync()  # nothing to do: still one run, with no item
+    assert runs(world) == [("completed", 3), ("completed", 1), ("completed", 0)]
+    path, action, done = world.db.execute(
+        "SELECT path, action, done FROM sync_run_items i JOIN sync_runs r ON r.id = i.run_id"
+        " ORDER BY r.started_at DESC, i.id LIMIT 1 OFFSET 0"
+    ).fetchone()
+    assert (path, action, done) == ("a.txt", "to_key", 1)
+
+
+def test_a_run_stopped_by_an_error_is_written_as_failed(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.pc.add_file(p("a.txt"), b"alpha 2")
+
+    def broken(*_: object) -> None:
+        raise RuntimeError("disk vanished")
+
+    monkeypatch.setattr(world.engine, "_apply", broken)
+    with pytest.raises(RuntimeError):
+        world.sync()
+    status, note = world.db.execute(
+        "SELECT status, note FROM sync_runs ORDER BY started_at DESC LIMIT 1"
+    ).fetchone()
+    assert status == "failed" and "disk vanished" in note
+
+
+def test_a_run_left_open_by_a_crash_is_closed_at_the_next_one(world: World) -> None:
+    world.now += timedelta(seconds=1)
+    world.catalog.begin_run(world.pair.id, at=world.now)
+    world.sync()
+    assert [status for status, _ in runs(world)] == ["completed", "failed", "completed"]
