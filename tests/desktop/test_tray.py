@@ -171,3 +171,21 @@ def test_copy_all_from_the_icon_sees_a_drive_plugged_meanwhile(
     window.tray.run_all_action.trigger()
     copy = tmp_path / "D" / "SyncForge Backups" / "Documents" / "lettre.txt"
     assert copy.read_text(encoding="utf-8") == "bonjour v2"
+
+
+def test_settings_offer_a_notification_try_once_the_icon_exists(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    folder = tmp_path / "plain"
+    plain, catalog = build_window(folder, FakeProbe())
+    assert not plain.settings_page.notifications.isVisibleTo(plain.settings_page)
+    catalog.close()
+    window, _, _ = setup(qapp, tmp_path)
+    page = window.settings_page
+    assert page.notifications.isVisibleTo(page)
+    assert "« Ne pas déranger »" in page.notification_hint.text()
+    page.test_notification_button.click()
+    assert window.tray is not None
+    assert window.tray.messages == [
+        ("SyncForge : essai", "Les notifications fonctionnent : SyncForge pourra vous prévenir.")
+    ]

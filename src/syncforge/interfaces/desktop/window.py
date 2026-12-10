@@ -209,10 +209,18 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         self.home.on_changed = self.update_tray
+        self.settings_page.offer_notification_test(self.test_notification)
         self.home.on_finished = self.copy_finished
         self.update_tray()
         self.tray.show()
         return self.tray
+
+    def test_notification(self) -> None:
+        if self.tray is not None:
+            self.tray.notify(
+                "SyncForge : essai",
+                "Les notifications fonctionnent : SyncForge pourra vous prévenir.",
+            )
 
     def open_window(self) -> None:
         self.showNormal()

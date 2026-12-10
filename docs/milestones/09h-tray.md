@@ -22,11 +22,21 @@ notification at the end of a copy only when there is a problem.
   Nothing when all went well, or when the outcome is on screen.
 - Without a notification area (some systems), the cross quits as before.
 
+## After the lab (2026-12-10)
+
+- **No notification seen on the owner's computer** (neither the first-close bubble
+  nor the problem one; what read "Des points demandent votre attention" was the
+  icon's tooltip). The code asks Windows to show them; Windows settings can silence
+  them (notifications off, "Ne pas déranger", or Python not allowed). Réglages now has
+  a "Notifications" card with "Essayer une notification" and where to look in Windows.
+- **History**: a run that first notices a file deleted from the computer (its copy
+  kept on the drive) was grouped with the "Passages sans changement". It is now shown
+  on its own line; the following runs, which keep the same copy, stay quiet.
+- Stopping a copy in progress (09 g) was validated by the owner: 14 then 186 files.
+
 ## Tests
 
-579 tests. Counter-checks on 2026-12-10, 16 out of 16 caught (two missed at first, the
+581 tests. Counter-checks on 2026-12-10, 16 out of 16 caught (two missed at first, the
 close not refused and the drives not read again before "Tout sauvegarder": tests
 added).
 
-Not tested by the owner yet: stopping a copy in progress (09 g), to be done in this
-milestone's lab.

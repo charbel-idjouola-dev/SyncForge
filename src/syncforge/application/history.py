@@ -155,10 +155,30 @@ def select(
     return sorted(kept, key=lambda e: e.at, reverse=True)
 
 
+def _newly_deleted(events: Sequence[HistoryEvent]) -> set[str]:
+    """Runs that found more files deleted from the computer than the run before.
+
+    A copy kept on the drive is not a change, so later runs stay quiet; but the run
+    that first notices a deletion is news (lab of 09 h). Only a run whose previous run
+    is in ``events`` (newest first) can tell: the oldest one shown stays as it is.
+    """
+    seen: dict[str, int] = {}
+    news: set[str] = set()
+    for event in reversed(events):
+        if event.kind not in (EventKind.BACKUP, EventKind.MIRROR):
+            continue
+        kept = dict(event.counts).get("kept", 0)
+        if event.subject in seen and kept > seen[event.subject]:
+            news.add(event.ref)
+        seen[event.subject] = kept
+    return news
+
+
 def group_quiet(events: Sequence[HistoryEvent]) -> list[HistoryLine]:
     """Runs in a row that changed nothing become one line; a single one stays as it is."""
     lines: list[HistoryLine] = []
     run: list[HistoryEvent] = []
+    news = _newly_deleted(events)
 
     def close() -> None:
         if len(run) >= 2:
@@ -168,7 +188,7 @@ def group_quiet(events: Sequence[HistoryEvent]) -> list[HistoryLine]:
         run.clear()
 
     for event in events:
-        if event.quiet:
+        if event.quiet and event.ref not in news:
             run.append(event)
         else:
             close()

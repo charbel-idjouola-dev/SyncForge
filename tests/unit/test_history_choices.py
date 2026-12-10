@@ -121,3 +121,16 @@ def test_a_copy_kept_for_a_file_deleted_long_ago_is_not_a_change() -> None:
     assert quiet.quiet
     lines = group_quiet([quiet, event(2, counts=(("kept", 1), ("unchanged", 5)))])
     assert len(lines) == 1 and isinstance(lines[0], QuietRuns)
+
+
+def test_the_run_that_notices_a_deletion_is_a_change() -> None:
+    """Lab of 09 h: the first run that keeps a copy of a deleted file is shown."""
+    before = event(4, counts=(("unchanged", 3),))
+    other = event(3, subject="Photos", counts=(("unchanged", 2),))
+    noticed = event(2, counts=(("kept", 1), ("unchanged", 2)))
+    again = event(1, counts=(("kept", 1), ("unchanged", 2)))
+    later = event(0, counts=(("kept", 1), ("unchanged", 2)))
+    lines = group_quiet([later, again, noticed, other, before])
+    assert lines[0] == QuietRuns((later, again))
+    assert lines[1] is noticed
+    assert lines[2] == QuietRuns((other, before))
