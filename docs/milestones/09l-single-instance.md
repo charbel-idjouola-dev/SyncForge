@@ -18,3 +18,7 @@ lock (`run-due.lock`, 09 k) with the application.
 ## Tests
 
 661 tests. Counter-checks on 2026-12-15: 6 out of 6 caught.
+
+Found by the Windows CI: the bytes "show" sent by a second SyncForge that quits at once
+can be lost on Windows. The connection itself is now the request; the running one
+closes it as its answer, and the second one waits for that before quitting.
