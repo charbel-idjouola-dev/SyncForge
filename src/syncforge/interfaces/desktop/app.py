@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 import syncforge
 from syncforge.application.ports.automation import StartupEntry, TaskScheduler, Unavailable
@@ -27,6 +27,7 @@ from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.cli.lab import lab_folder
 from syncforge.interfaces.desktop.background import Background, Runner, immediately, locked
 from syncforge.interfaces.desktop.settings import load_settings
+from syncforge.interfaces.desktop.single_instance import SingleInstance, ask_to_show
 from syncforge.interfaces.desktop.tray import tray_available
 from syncforge.interfaces.desktop.window import MainWindow
 
@@ -110,8 +111,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     app.setStyle("Fusion")
     folder = lab_folder()
     folder.mkdir(parents=True, exist_ok=True)
+    instance = SingleInstance(folder)
+    if not instance.acquire():
+        return already_running(instance.name, hidden=hidden)
     background = Background()
     window, catalog = build_window(folder, default_probe(), locked(background, folder))
+    instance.on_show = window.open_window
     try:
         if tray_available():
             app.setQuitOnLastWindowClosed(False)  # the cross hides; Quitter is in the tray menu
@@ -125,6 +130,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         background.shutdown()
         catalog.close()
+        instance.release()
+
+
+def already_running(name: str, *, hidden: bool, tell: Callable[[str], object] | None = None) -> int:
+    """Another SyncForge runs: show its window (09 l), unless started with Windows."""
+    if hidden or ask_to_show(name):
+        return 0
+    (tell or _tell)("SyncForge est déjà ouvert, mais sa fenêtre ne répond pas. Réessayez.")
+    return 1
+
+
+def _tell(text: str) -> None:
+    QMessageBox.information(None, "SyncForge", text)
 
 
 if __name__ == "__main__":
