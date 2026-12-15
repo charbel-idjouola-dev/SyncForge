@@ -6,17 +6,21 @@ from uuid import uuid4
 import pytest
 
 from syncforge.application.drives import (
+    CHECK_CHOICES,
+    NAME_MAX,
     Connection,
     DriveRecord,
     FolderOnDrive,
     describe_drive,
+    drive_name,
 )
 from syncforge.domain.enums import SetPolicy, SpaceLevel
-from syncforge.domain.identifiers import FileId, FileVersionId, StoredCopyId
+from syncforge.domain.identifiers import FileId, FileVersionId, StoredCopyId, new_volume_id
 from syncforge.domain.paths import make_relative_path
 from syncforge.domain.retention import StoredVersion
 from syncforge.domain.volumes import FAT32_MAX_FILE_BYTES
 
+VOLUME = new_volume_id()
 pytestmark = pytest.mark.unit
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 GB = 10**9
@@ -26,6 +30,7 @@ WORK = FolderOnDrive("Work sync", SetPolicy.TWO_WAY, make_relative_path("SyncFor
 
 def record(**changes: object) -> DriveRecord:
     values: dict[str, object] = {
+        "volume_id": VOLUME,
         "label": "KEY",
         "connection": Connection.RECOGNISED,
         "mount_point": "D:\\",
@@ -124,3 +129,29 @@ def test_the_current_version_counts_in_the_rules() -> None:
     ]
     detail = describe_drive(record(), [DOCS], versions, now=NOW)
     assert (detail.cleanup_copies, detail.cleanup_bytes) == (1, 30)
+
+
+# ----- Actions on a drive (09 j) ------------------------------------------------------
+
+
+def test_a_drive_name_is_tidied_and_checked() -> None:
+    assert drive_name("  Clé   bleue ", ["AUTRE"]) == "Clé bleue"
+    assert drive_name("x" * NAME_MAX, []) == "x" * NAME_MAX
+    for text, others, reason in (
+        ("", [], "vide"),
+        ("\t \n", [], "vide"),
+        ("x" * (NAME_MAX + 1), [], "40 caractères"),
+        ("clé​", [], "invisible"),
+        ("autre", ["AUTRE"], "s'appelle déjà « autre »"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            drive_name(text, others)
+
+
+def test_check_choices_default_to_a_week_and_include_never() -> None:
+    assert [p for _, p in CHECK_CHOICES] == [
+        timedelta(days=1),
+        timedelta(days=7),
+        timedelta(days=30),
+        None,
+    ]

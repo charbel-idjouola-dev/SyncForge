@@ -397,6 +397,14 @@ CREATE TABLE exclusion_rules (
 ) STRICT;
 """
 
+SCHEMA_V12 = """
+CREATE TABLE drive_names (
+    volume_id TEXT PRIMARY KEY REFERENCES volumes (id),
+    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
+    named_at INTEGER NOT NULL
+) STRICT;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V1,
     SCHEMA_V2,
@@ -409,5 +417,6 @@ MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V9,
     SCHEMA_V10,
     SCHEMA_V11,
+    SCHEMA_V12,
 )
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)

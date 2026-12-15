@@ -101,6 +101,8 @@ class SqliteVolumeRegistry:
             moment = to_micros(at)
             if record.last_mount_point != mount_point:
                 self._event(volume_id, VolumeEventKind.SEEN, moment, mount_point=mount_point)
+            if self.owner_name(volume_id) is not None:
+                label = record.label  # the name chosen in SyncForge wins (09 j)
             if record.label != label:
                 self._event(
                     volume_id, VolumeEventKind.LABEL_CHANGED, moment, old=record.label, new=label
@@ -110,6 +112,33 @@ class SqliteVolumeRegistry:
                 " WHERE id = ?",
                 (label, moment, mount_point, VolumeState.ONLINE.value, str(volume_id)),
             )
+
+    def owner_name(self, volume_id: VolumeId) -> str | None:
+        """The name given in SyncForge, if any; otherwise the label read from the drive."""
+        row = self._query_one("SELECT name FROM drive_names WHERE volume_id = ?", (str(volume_id),))
+        return None if row is None else str(row[0])
+
+    def rename(self, volume_id: VolumeId, name: str, *, at: datetime) -> None:
+        """The name SyncForge shows for this drive. Nothing is written on the drive."""
+        with guarded_transaction(self._db):
+            record = self._require(volume_id)
+            moment = to_micros(at)
+            if record.label != name:
+                self._event(
+                    volume_id,
+                    VolumeEventKind.LABEL_CHANGED,
+                    moment,
+                    old=record.label,
+                    new=name,
+                    by="owner",
+                )
+            self._db.execute(
+                "INSERT INTO drive_names (volume_id, name, named_at) VALUES (?, ?, ?)"
+                " ON CONFLICT (volume_id) DO UPDATE SET name = excluded.name,"
+                " named_at = excluded.named_at",
+                (str(volume_id), name, moment),
+            )
+            self._db.execute("UPDATE volumes SET label = ? WHERE id = ?", (name, str(volume_id)))
 
     def record_identity_restored(
         self, volume_id: VolumeId, *, hints: SystemHints, mount_point: str, at: datetime

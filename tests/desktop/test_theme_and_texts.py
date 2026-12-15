@@ -193,3 +193,33 @@ def test_the_tick_images_ship_with_the_application() -> None:
 
     for path in (theme._CHECK, theme._PARTIAL):  # pyright: ignore[reportPrivateUsage]
         assert Path(path).is_file() and path in stylesheet(LIGHT)
+
+
+def test_the_outcome_of_a_check_and_of_a_clean_up() -> None:
+    from syncforge.application.drives import CheckOutcome, CleanupOutcome
+
+    many = CheckOutcome("KEY", 3, tuple(f"f{i}" for i in range(11)), ("m",), 2, 9, False, None)
+    lines = texts.check_outcome(many).splitlines()
+    assert lines[0] == "Vérification de « KEY » terminée : 3 copies relues et intactes."
+    assert lines[1].startswith("12 copies abîmées ou manquantes : elles ne servent plus.")
+    assert "  f0 : abîmée" in lines and "  … et 2 autres" in lines
+    assert lines[-1].startswith("2 fichiers modifiés sur le support")
+    healthy = CheckOutcome("KEY", 1, (), (), 0, 9, False, "disque plein")
+    assert texts.check_outcome(healthy).splitlines() == [
+        "Vérification de « KEY » terminée : 1 copie relue et intacte.",
+        "Aucune copie abîmée ni manquante. Rien n'a été modifié sur le support.",
+        "Fichiers de récupération : disque plein",
+    ]
+    stopped = CheckOutcome("KEY", 0, (), (), 0, 0, True, None)
+    assert texts.check_outcome(stopped) == (
+        "Vérification de « KEY » arrêtée : 0 copie relue et intacte jusque-là."
+    )
+    cleaned = CleanupOutcome("KEY", 1, 2048, (("a.txt", "protégée"),), (("b.txt", "base"),), None)
+    assert texts.cleanup_outcome(cleaned).splitlines() == [
+        "Nettoyage de « KEY » : 1 ancienne version supprimée, 2,0 Ko libérés.",
+        "1 version gardée :",
+        "  a.txt : protégée",
+        "1 version supprimée du support mais pas notée dans le catalogue :",
+        "  b.txt : base",
+    ]
+    assert texts.period(timedelta(days=30)) == "chaque mois"
