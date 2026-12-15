@@ -2,9 +2,9 @@
 
 The first SyncForge holds ``app.lock`` next to the catalog (``QLockFile``: a lock left
 by a crash, whose process is gone, is taken over) and listens on a local socket. A
-second SyncForge started by hand does not open: it asks the first one to show its
-window, then quits. Started with Windows (``--hidden``) while one already runs, it
-just quits.
+second SyncForge started by hand does not open: it connects, the first one shows its
+window and closes the connection, then the second one quits. Started with Windows
+(``--hidden``) while one already runs, it just quits.
 """
 
 import getpass
@@ -35,7 +35,9 @@ def ask_to_show(name: str, *, attempts: int = 5) -> bool:
             socket.write(SHOW)
             socket.flush()
             socket.waitForBytesWritten(_WAIT_MS)
-            socket.disconnectFromServer()
+            # Wait for the answer (the running one closes the connection), not for ever.
+            if socket.state() is not QLocalSocket.LocalSocketState.UnconnectedState:
+                socket.waitForDisconnected(_WAIT_MS)
             return True
     return False
 
@@ -66,19 +68,15 @@ class SingleInstance(QObject):
         return True
 
     def _connected(self) -> None:
+        """A connection is the request itself: on Windows the bytes of a client that
+        quits at once may never be read, so nothing waits for them."""
         server = self._server
         if server is None:
             return
         while server.hasPendingConnections():
             socket = server.nextPendingConnection()
-            socket.readyRead.connect(lambda s=socket: self._read(s))
             socket.disconnected.connect(socket.deleteLater)
-            if socket.bytesAvailable():
-                self._read(socket)
-
-    def _read(self, socket: QLocalSocket) -> None:
-        data = bytes(socket.readAll().data())
-        if SHOW.strip() in data:
+            socket.disconnectFromServer()  # the answer: the other one can quit now
             self.shown += 1
             if self.on_show is not None:
                 self.on_show()
