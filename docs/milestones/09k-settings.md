@@ -59,3 +59,12 @@ already runs near the clock opens a second one (both share the lock).
 
 Render: the button of the automatic copies took the whole width of its card; it is
 now on the left, like the other buttons.
+
+## Lab (2026-12-15, Windows 11)
+
+All ten steps passed. Step 4: the pass at 19:46 UTC (the task, a few minutes after it
+was registered) ran the 8 tasks set at step 3 (6 backups and mirrors, the two-way
+synchronisation, the check of "Clé de test"), all completed; the pass started by
+hand at 19:51 found "Nothing is due", as expected. `-Tail 20` of the log only showed
+that last pass. The task, the `Run` value, the frequencies and the retention rules
+behaved as described.
