@@ -388,6 +388,15 @@ CREATE TABLE stopped_protections (
 ) STRICT;
 """
 
+SCHEMA_V11 = """
+CREATE TABLE exclusion_rules (
+    set_id TEXT NOT NULL REFERENCES backup_sets (id),
+    pattern TEXT NOT NULL CHECK (length(pattern) BETWEEN 1 AND 260),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (set_id, pattern)
+) STRICT;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V1,
     SCHEMA_V2,
@@ -399,5 +408,6 @@ MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V8,
     SCHEMA_V9,
     SCHEMA_V10,
+    SCHEMA_V11,
 )
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)

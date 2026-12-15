@@ -7,7 +7,7 @@ names and places are those of the lab.
 """
 
 import sqlite3
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -46,6 +46,7 @@ from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
+from syncforge.infrastructure.exclusions import ExcludingFolder
 from syncforge.infrastructure.platform.common.connected import (
     adapter_for,
     identify_connected,
@@ -72,11 +73,19 @@ class _Count:
     unreadable: tuple[str, ...]
 
 
-class CountedFolder(LocalVolumeAdapter):
-    """A folder whose reads are counted, to show the progress of the first copy."""
+class CountedFolder(ExcludingFolder):
+    """A folder whose reads are counted, to show the progress of a copy."""
 
-    def __init__(self, root: Path, *, label: str, progress: Progress, side: str) -> None:
-        super().__init__(root, new_volume_id(), label=label)
+    def __init__(
+        self,
+        root: Path,
+        *,
+        label: str,
+        progress: Progress,
+        side: str,
+        rules: Sequence[str] = (),
+    ) -> None:
+        super().__init__(root, new_volume_id(), label=label, rules=rules)
         self._progress = progress
         self._side = side
 

@@ -6,14 +6,17 @@ stopped or resumed, and every folder whose drive is connected copied at once (09
 
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -21,12 +24,13 @@ from PySide6.QtWidgets import (
 from syncforge.application.errors import SyncForgeError
 from syncforge.application.first_run import Progress, StopRequest
 from syncforge.application.overview import DriveStatus, FolderFacts, Overview, Protection
-from syncforge.application.protections import RunOutcome
-from syncforge.domain.enums import SpaceLevel
+from syncforge.application.protections import RunOutcome, RunPlan
+from syncforge.domain.enums import SetPolicy, SpaceLevel
 from syncforge.infrastructure.protections import Protections
 from syncforge.interfaces.desktop import texts
 from syncforge.interfaces.desktop.background import Runner, immediately
 from syncforge.interfaces.desktop.decisions_page import ask
+from syncforge.interfaces.desktop.folder_dialogs import PlanDialog, RulesDialog
 from syncforge.interfaces.desktop.widgets import card, clear, label
 
 COLUMNS = 3
@@ -69,6 +73,12 @@ class HomePage(QScrollArea):
         self.run_buttons: dict[str, QPushButton] = {}
         self.stop_buttons: dict[str, QPushButton] = {}
         self.resume_buttons: dict[str, QPushButton] = {}
+        self.plan_buttons: dict[str, QPushButton] = {}
+        self.rules_buttons: dict[str, QPushButton] = {}
+        self.previewing: str | None = None
+        """The folder whose plan is being computed, if any (09 i)."""
+        self.plan_dialog: PlanDialog | None = None
+        self.rules_dialog: RulesDialog | None = None
         self.pending: dict[str, int] = {}
         self.on_changed: Callable[[], object] | None = None
         """Told when the state shown changes: a refresh, a copy that progresses (09 h)."""
@@ -81,6 +91,7 @@ class HomePage(QScrollArea):
         body = QWidget()
         self.setWidget(body)
         outer = QVBoxLayout(body)
+        self._body, self._outer = body, outer
         outer.setContentsMargins(36, 28, 36, 28)
         outer.setSpacing(18)
 
@@ -196,6 +207,7 @@ class HomePage(QScrollArea):
 
         clear(self.folders)
         self.run_buttons, self.stop_buttons, self.resume_buttons = {}, {}, {}
+        self.plan_buttons, self.rules_buttons = {}, {}
         ordered = sorted(overview.folders, key=lambda folder: folder.stopped)
         for index, folder in enumerate(ordered):
             self.folders.addWidget(self._folder(folder, now), index // COLUMNS, index % COLUMNS)
@@ -226,6 +238,7 @@ class HomePage(QScrollArea):
         self.style().unpolish(self.headline)
         self.style().polish(self.headline)
         self._enable()
+        self._fit()
         if self.on_changed is not None:
             self.on_changed()
 
@@ -270,15 +283,56 @@ class HomePage(QScrollArea):
                 run.setToolTip(f"Branchez la clé « {folder.drive_label} »")
             stop = _small("Arrêter le suivi")
             stop.clicked.connect(lambda _=False, facts=folder: self.stop_following(facts))
+            plan = _small("Voir avant")
+            plan.setToolTip("Voir ce que la copie ferait, sans rien écrire")
+            plan.setProperty("ready", folder.drive_connected)
+            plan.clicked.connect(lambda _=False, name=folder.name: self.show_plan(name))
             self.run_buttons[folder.name] = run
             self.stop_buttons[folder.name] = stop
-            lines.append(self._buttons(run, stop))
+            self.plan_buttons[folder.name] = plan
+            side: list[QPushButton] = [plan]
+            if folder.policy is SetPolicy.TWO_WAY:
+                lines.append(label(texts.TWO_WAY_RULES, "muted", wrap=True))
+            else:
+                rules = _small("Exclusions")
+                rules.setToolTip("Fichiers et dossiers à ne pas copier")
+                rules.clicked.connect(lambda _=False, facts=folder: self.edit_rules(facts))
+                self.rules_buttons[folder.name] = rules
+                side.append(rules)
+            lines.append(self._buttons(run, self._row(*side), stop))
         return card(top, *lines)
 
+    def _fit(self) -> None:
+        """Give the page the height its wrapped texts need at this width.
+
+        A scroll area sizes its page without wrapping, which squeezed the cards and
+        their buttons on a small window (render of 09 i).
+        """
+        self._outer.activate()
+        width = self.viewport().width()
+        if self._outer.hasHeightForWidth() and width > 0:
+            self._body.setMinimumHeight(self._outer.totalHeightForWidth(width))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._fit()
+
     @staticmethod
-    def _buttons(*buttons: QPushButton) -> QWidget:
+    def _row(*buttons: QPushButton) -> QWidget:
+        row = QWidget()
+        row.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        for button in buttons:
+            layout.addWidget(button, 1)
+        return row
+
+    @staticmethod
+    def _buttons(*buttons: QWidget) -> QWidget:
         """One under the other, full width: a card is too narrow for two side by side."""
         column = QWidget()
+        column.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         layout = QVBoxLayout(column)
         layout.setContentsMargins(0, 6, 0, 0)
         layout.setSpacing(8)
@@ -294,14 +348,54 @@ class HomePage(QScrollArea):
         return [f.name for f in self.overview.folders if not f.stopped and f.drive_connected]
 
     def _enable(self) -> None:
-        idle = self.running is None
+        idle = self.running is None and self.previewing is None
         self.protect_button.setEnabled(idle)
         self.refresh_button.setEnabled(idle)
         self.run_all_button.setEnabled(idle and bool(self._ready()))
-        for button in self.run_buttons.values():
+        for button in (*self.run_buttons.values(), *self.plan_buttons.values()):
             button.setEnabled(idle and bool(button.property("ready")))
-        for button in (*self.stop_buttons.values(), *self.resume_buttons.values()):
+        for button in (
+            *self.stop_buttons.values(),
+            *self.resume_buttons.values(),
+            *self.rules_buttons.values(),
+        ):
             button.setEnabled(idle)
+
+    # ----- Plan before a copy, exclusions (09 i) -----------------------------------------
+
+    def show_plan(self, name: str) -> None:
+        """Compute what a copy would do, in the background, then show it."""
+        protections = self._protections
+        if protections is None or self.running is not None or self.previewing is not None:
+            return
+        self.previewing = name
+        self.run_text.setText(f"Calcul de ce qui va changer pour « {name} »… Rien n'est écrit.")
+        self.stop_run_button.hide()
+        self.run_box.show()
+        self._enable()
+        self._run(lambda: protections.preview(name), self._planned)
+
+    def _planned(self, result: object) -> None:
+        name = self.previewing
+        self.previewing = None
+        self.run_box.hide()
+        self.stop_run_button.show()
+        self._enable()
+        if isinstance(result, RunPlan):
+            self.plan_dialog = PlanDialog(result, lambda n: self.run_now([n]), parent=self)
+            self.plan_dialog.open()
+        elif isinstance(result, SyncForgeError):
+            self._say(f"« {name} » : {result.message}")
+        elif isinstance(result, Exception):
+            self._say(f"« {name} » : erreur inattendue ({result}).")
+
+    def edit_rules(self, folder: FolderFacts) -> None:
+        if self._protections is None or self.running is not None:
+            return
+        self.rules_dialog = RulesDialog(
+            self._protections, folder.name, Path(folder.source), parent=self
+        )
+        self.rules_dialog.open()
 
     def run_all(self) -> None:
         self.run_now(self._ready())

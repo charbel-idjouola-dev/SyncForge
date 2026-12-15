@@ -91,11 +91,13 @@ def test_home_acts_through_the_assistant_and_the_folder_buttons(window: MainWind
     shown = sorted(b.text() for b in home.findChildren(QPushButton) if b.isVisibleTo(home))
     assert shown == sorted(
         ["Protéger un dossier", "Tout sauvegarder", "Actualiser"]
-        + ["Sauvegarder maintenant", "Arrêter le suivi"] * 2
+        + ["Sauvegarder maintenant", "Voir avant", "Arrêter le suivi"] * 2
+        + ["Exclusions"]  # not for the two-way folder (09 i)
     )
     # The sample drive is not recognised here: nothing can be copied now.
     assert not home.run_all_button.isEnabled()
     assert not any(b.isEnabled() for b in home.run_buttons.values())
+    assert not any(b.isEnabled() for b in home.plan_buttons.values())
     assert all(b.isEnabled() for b in home.stop_buttons.values())
     home.protect_button.click()
     assert window.assistant is not None and window.assistant.isVisible()

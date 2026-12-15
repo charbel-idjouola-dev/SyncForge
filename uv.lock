@@ -206,7 +206,7 @@ wheels = [
 
 [[package]]
 name = "syncforge"
-version = "0.17.0"
+version = "0.18.0"
 source = { editable = "." }
 dependencies = [
     { name = "pyside6-essentials" },
