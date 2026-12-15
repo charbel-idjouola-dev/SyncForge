@@ -1,4 +1,4 @@
-"""What the Supports page shows about each drive (UI-08, UI-09, D09.2). Reads only.
+"""What the Supports page shows about each drive (UI-08, UI-09, D09.2), and its actions (09 j).
 
 Every judgement is made here: how sure SyncForge is about a connected drive, what
 it holds, what a clean-up would free under the retention rules (D03), whether the
@@ -9,8 +9,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from uuid import UUID
 
 from syncforge.domain.enums import SetPolicy, SpaceLevel
+from syncforge.domain.identifiers import VolumeId
 from syncforge.domain.paths import RelativePath
 from syncforge.domain.retention import StoredVersion, plan_cleanup, space_level
 from syncforge.domain.volumes import FAT32_MAX_FILE_BYTES
@@ -55,7 +57,9 @@ class FolderContent:
 class DriveRecord:
     """What the catalog and the probe say about one drive of the catalog."""
 
+    volume_id: VolumeId
     label: str
+    """The name chosen in SyncForge if any, otherwise the label read from the drive."""
     connection: Connection
     mount_point: str | None
     file_system: str | None
@@ -138,3 +142,82 @@ def describe_drive(
         cleanup_bytes=plan.freed_bytes,
         max_file_bytes=FAT32_MAX_FILE_BYTES if fat32 else None,
     )
+
+
+# ----- Actions on one drive (09 j, D09-d) ---------------------------------------------
+
+NAME_MAX = 40
+
+CHECK_CHOICES: tuple[tuple[str, timedelta | None], ...] = (
+    ("Chaque jour", timedelta(days=1)),
+    ("Chaque semaine", timedelta(days=7)),
+    ("Chaque mois", timedelta(days=30)),
+    ("Jamais", None),
+)
+"""Automatic check of a drive; once a week is the default (D07-d)."""
+
+
+def drive_name(text: str, others: Iterable[str]) -> str:
+    """The name as stored, or ``ValueError`` with the reason, in French."""
+    name = " ".join(text.split())
+    if not name:
+        raise ValueError("Le nom ne peut pas être vide.")
+    if len(name) > NAME_MAX:
+        raise ValueError(f"Le nom ne peut pas dépasser {NAME_MAX} caractères.")
+    if any(not character.isprintable() for character in name):
+        raise ValueError("Le nom contient un caractère invisible.")
+    if name.casefold() in {other.casefold() for other in others}:
+        raise ValueError(f"Un autre support s'appelle déjà « {name} ».")
+    return name
+
+
+@dataclass(frozen=True, slots=True)
+class CheckOutcome:
+    """What "Vérifier maintenant" found. Nothing on the drive was changed."""
+
+    label: str
+    verified: int
+    damaged: tuple[str, ...]
+    missing: tuple[str, ...]
+    edited: int
+    """Two-way files edited on the drive since the last synchronisation (left to it)."""
+    bytes_read: int
+    cancelled: bool
+    recovery_problem: str | None
+
+    @property
+    def healthy(self) -> bool:
+        return not self.cancelled and not self.damaged and not self.missing
+
+
+@dataclass(frozen=True, slots=True)
+class CleanupLine:
+    copy_id: UUID
+    path: str
+    backed_up_at: datetime
+    size_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class CleanupPreview:
+    """The old versions the rules allow to delete today, oldest first (D03-b)."""
+
+    label: str
+    lines: tuple[CleanupLine, ...]
+    free_bytes: int
+
+    @property
+    def freed_bytes(self) -> int:
+        return sum(line.size_bytes for line in self.lines)
+
+
+@dataclass(frozen=True, slots=True)
+class CleanupOutcome:
+    label: str
+    deleted: int
+    freed_bytes: int
+    kept: tuple[tuple[str, str], ...]
+    """(path, reason) of the versions that were not deleted after all."""
+    unrecorded: tuple[tuple[str, str], ...]
+    """Deleted from the drive, but not recorded in the catalog (said, never hidden)."""
+    recovery_problem: str | None

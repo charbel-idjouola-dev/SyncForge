@@ -290,3 +290,19 @@ See `docs/milestones/09h-tray.md`.
 - **Accueil**: "Voir avant" and "Exclusions" on each card (`folder_dialogs.py`).
 
 See `docs/milestones/09i-rules-and-plan.md`.
+
+## Actions on a drive (milestone 09 j)
+
+- **`infrastructure/drive_care.py`** (`DriveCare`): check now (integrity of the backup
+  copies and of the two-way files, progress, stop; a full check counts as the drive's
+  automatic check), the automatic check period, the clean-up preview then the
+  clean-up of the versions the owner saw, judged again just before, and the name.
+  `delete_old_versions` is shared with the lab's `cleanup`.
+- **Catalog v12**: table `drive_names`. A name given in SyncForge wins over the label
+  read from the drive (the lab's `list` no longer overwrites it); nothing is written on
+  the drive. The change is a `label_changed` event (`by: owner`), shown in Historique.
+- **Supports page**: "Vérifier maintenant", "Nettoyer…", "Renommer…" on each card, the
+  automatic check chosen in the card (`drive_dialogs.py`). Nothing starts while
+  another operation runs; quitting during a check stops it after the file in progress.
+
+See `docs/milestones/09j-drive-actions.md`.

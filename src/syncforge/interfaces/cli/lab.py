@@ -16,6 +16,7 @@ Usage::
     uv run python -m syncforge.interfaces.cli.lab restore-files Documents [Docs\\report.pdf]
         [--version 2] [--to C:\\Restored]
     uv run python -m syncforge.interfaces.cli.lab cleanup E: [--as-of 2027-12-31] [--free-mb 100]
+        [--list]
     uv run python -m syncforge.interfaces.cli.lab verify E:
     uv run python -m syncforge.interfaces.cli.lab schedule-backup Documents [--every 1d]
     uv run python -m syncforge.interfaces.cli.lab schedule-verify E: [--every 7d]
@@ -36,7 +37,8 @@ moves are reproduced by renames, deletions go to ``SyncForge Trash`` after a yes
 confirmation; a current file is replaced only after a verified protection copy.
 ``versions``, ``protect`` and ``unprotect`` only touch the catalog.
 ``cleanup`` deletes old versions allowed by the retention rules, after a typed
-confirmation; ``--as-of`` judges the rules at another date, to try them.
+confirmation; ``--as-of`` judges the rules at another date, to try them (the
+deletion is real); ``--list`` only lists, never asks and never deletes.
 ``verify`` reads back every copy of a drive and marks damaged or missing ones
 (never deletes). ``run-due`` runs the automatic tasks that are due, asks nothing,
 appends to ``automatic-runs.log`` and never sends mirror deletions to the trash;
@@ -61,7 +63,7 @@ from typing import Protocol, TextIO
 
 import syncforge
 from syncforge.application.errors import EntryNotFoundError, SyncForgeError
-from syncforge.application.ports.sync import KeptCopy, SyncPair
+from syncforge.application.ports.sync import SyncPair
 from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
 from syncforge.application.volumes.adoption import adopt_volume
 from syncforge.application.volumes.enrollment import enroll_volume
@@ -78,11 +80,10 @@ from syncforge.domain.enums import (
     SyncAction,
 )
 from syncforge.domain.errors import InvalidEntityStateError
-from syncforge.domain.identifiers import SyncPairId, VolumeId, new_volume_id
+from syncforge.domain.identifiers import VolumeId, new_volume_id
 from syncforge.domain.paths import RelativePath, make_relative_path
 from syncforge.domain.restores import RestoreRequest
 from syncforge.domain.retention import (
-    CleanupPlan,
     StoredVersion,
     judge,
     plan_cleanup,
@@ -94,7 +95,6 @@ from syncforge.domain.volumes import (
     Identification,
 )
 from syncforge.engines.backup import BackupEngine
-from syncforge.engines.cleanup import CleanupEngine
 from syncforge.engines.integrity import IntegrityChecker
 from syncforge.engines.mirror import MirrorPlan, plan_mirror
 from syncforge.engines.restore import RestoreEngine, latest_requests, plan_restore
@@ -112,6 +112,7 @@ from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
 from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
+from syncforge.infrastructure.drive_care import delete_old_versions, old_versions
 from syncforge.infrastructure.exclusions import ExcludingFolder, without_excluded
 from syncforge.infrastructure.platform.common.connected import (
     adapter_for,
@@ -581,7 +582,9 @@ def command_protect(lab: Lab, set_name: str, file: str, number: int, *, protect:
     return OK
 
 
-def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | None) -> int:
+def command_cleanup(
+    lab: Lab, target: str, as_of: str | None, free_mb: int | None, *, list_only: bool = False
+) -> int:
     found = find(lab, target)
     if found is None:
         return REFUSED
@@ -603,23 +606,10 @@ def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | Non
     if as_of is not None:
         now = datetime.combine(date.fromisoformat(as_of), time(12), tzinfo=UTC)
         lab.say(f"Rules judged as if today were {as_of} (lab simulation).")
-    retention = SqliteRetentionCatalog(lab.catalog)
-    sync_catalog = SqliteSyncCatalog(lab.catalog)
     target_bytes = None if free_mb is None else free_mb * 1024**2
     plan = plan_cleanup(
-        [
-            *retention.stored_versions(result.volume_id),
-            *sync_catalog.retention_copies(result.volume_id),
-        ],
-        now=now,
-        target_bytes=target_bytes,
+        old_versions(lab.catalog, result.volume_id), now=now, target_bytes=target_bytes
     )
-    kept_by_id = {
-        kept.id: (pair, kept)
-        for pair in sync_catalog.list_pairs()
-        if pair.volume_id == result.volume_id
-        for kept in sync_catalog.kept(pair.id)
-    }
     if not plan.copies:
         lab.say("Nothing to delete: the rules keep every remaining version.")
         return OK if plan.enough else FAILED
@@ -635,32 +625,23 @@ def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | Non
             f"Warning: this frees {_size(plan.freed_bytes)}, less than the "
             f"{_size(target_bytes or 0)} asked. The rest is kept by the rules."
         )
+    if list_only:
+        lab.say("Listed only (--list): nothing was deleted.")
+        return OK
+    if as_of is not None:
+        lab.say(
+            "Warning: the date is simulated, the deletion is NOT: these versions will be"
+            " gone for good."
+        )
     if not _confirmed(
         lab,
         f"Delete these {len(plan.copies)} old version(s) ({_size(plan.freed_bytes)})?\n"
         "Current versions and protected versions are never deleted.",
     ):
         return FAILED
-    backup_copies = tuple(c for c in plan.copies if c.copy_id not in kept_by_id)
-    engine = CleanupEngine(retention, clock=lab.now)
-    report = engine.execute(
-        CleanupPlan(backup_copies, plan.prunable_bytes, plan.target_bytes),
-        result.volume_id,
-        adapter,
-        result,
-        now=now,
+    report = delete_old_versions(
+        lab.catalog, result.volume_id, plan, adapter, result, now=now, clock=lab.now
     )
-    sync_engine = TwoWaySync(sync_catalog, clock=lab.now)
-    by_pair: dict[SyncPairId, tuple[SyncPair, list[KeptCopy]]] = {}
-    for copy in plan.copies:
-        if copy.copy_id in kept_by_id:
-            pair, kept = kept_by_id[copy.copy_id]
-            by_pair.setdefault(pair.id, (pair, []))[1].append(kept)
-    for pair, copies in by_pair.values():
-        deleted, skipped = sync_engine.delete_kept(pair, copies, adapter)
-        report.deleted.extend(c for c in plan.copies if c.copy_id in {d.id for d in deleted})
-        for kept, reason in skipped:
-            report.skipped.append((next(c for c in plan.copies if c.copy_id == kept.id), reason))
     lab.say(f"Deleted {len(report.deleted)} old version(s), {_size(report.freed_bytes)} freed.")
     for copy, reason in report.skipped:
         lab.say(f"  kept     {copy.path} - {reason}")
@@ -1341,6 +1322,9 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
     cleanup.add_argument("drive", help="for example E:")
     cleanup.add_argument("--as-of", help="judge the rules at this date (YYYY-MM-DD), to try them")
     cleanup.add_argument("--free-mb", type=int, help="stop once this much space is freed")
+    cleanup.add_argument(
+        "--list", action="store_true", help="only list what could be deleted; nothing is asked"
+    )
     args = parser.parse_args(argv)
     match args.command:
         case "list":
@@ -1388,7 +1372,7 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
         case "resolve":
             return command_resolve(lab, args.sync, args.file, args.keep)
         case _:
-            return command_cleanup(lab, args.drive, args.as_of, args.free_mb)
+            return command_cleanup(lab, args.drive, args.as_of, args.free_mb, list_only=args.list)
 
 
 AUTOMATIC_LOG = "automatic-runs.log"

@@ -22,6 +22,7 @@ import syncforge
 from syncforge.application.drives import DrivesView
 from syncforge.application.overview import Overview
 from syncforge.infrastructure.decisions import Decisions
+from syncforge.infrastructure.drive_care import DriveCare
 from syncforge.infrastructure.first_run import FirstRun
 from syncforge.infrastructure.history import History
 from syncforge.infrastructure.protections import Protections
@@ -62,6 +63,7 @@ class MainWindow(QMainWindow):
         history: History,
         first_run: FirstRun,
         protections: Protections,
+        drive_care: DriveCare | None = None,
         run: Runner,
         clock: Callable[[], datetime],
         settings: DisplaySettings,
@@ -99,7 +101,9 @@ class MainWindow(QMainWindow):
         self.home = HomePage(
             load, clock, on_protect=self.open_assistant, protections=protections, run=run
         )
-        self.drives = DrivesPage(load_drives, clock)
+        self.drives = DrivesPage(
+            load_drives, clock, care=drive_care, run=run, other_work=self._other_work
+        )
         self.decisions = DecisionsPage(decisions, run, clock, on_deletions=self.home.set_pending)
         self.restore = RestorePage(restorer, run, clock)
         self.history = HistoryPage(
@@ -184,13 +188,21 @@ class MainWindow(QMainWindow):
 
     # ----- The icon near the clock (09 h) --------------------------------------------------
 
-    @property
-    def busy(self) -> bool:
-        """A copy, a restore or a decision is being carried out."""
+    def _other_work(self) -> bool:
+        """Something outside the Supports page is being carried out."""
         assistant = self.assistant is not None and self.assistant.running
         return (
-            self.home.running is not None or assistant or self.decisions.busy or self.restore.busy
+            self.home.running is not None
+            or self.home.previewing is not None
+            or assistant
+            or self.decisions.busy
+            or self.restore.busy
         )
+
+    @property
+    def busy(self) -> bool:
+        """A copy, a restore, a decision or an action on a drive is being carried out."""
+        return self._other_work() or self.drives.busy is not None
 
     def enable_tray(
         self,
@@ -273,12 +285,19 @@ class MainWindow(QMainWindow):
                 f"La copie de « {self.home.running} » est en cours. SyncForge l'arrêtera après"
                 " le fichier en cours, puis se fermera. Ce qui est copié est gardé."
             )
+        elif self.drives.busy is not None and self.drives.stop_button.isVisible():
+            text = (
+                "Une vérification est en cours. SyncForge l'arrêtera après le fichier en"
+                " cours, puis se fermera. Ce qui est déjà vérifié est gardé."
+            )
         else:
             text = "Une opération est en cours. SyncForge se fermera dès qu'elle sera finie."
         if not self._confirm_quit("Quitter SyncForge ?", text):
             return
         if self.home.running is not None:
             self.home.stop_run()
+        if self.drives.busy is not None and self.drives.stop_button.isVisible():
+            self.drives.stop()
         self._quit_pending = True
         self._wait_to_quit()
 

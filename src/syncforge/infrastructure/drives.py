@@ -101,6 +101,7 @@ def load_drives(db: sqlite3.Connection, probe: VolumeProbe, now: datetime) -> Dr
             None,
         )
         drive = DriveRecord(
+            volume_id=volume_id,
             label=record.label,
             connection=connection,
             mount_point=mount,

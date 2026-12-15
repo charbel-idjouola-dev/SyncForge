@@ -213,8 +213,13 @@ def test_versions_protect_and_cleanup(lab: Session, tmp_path: Path) -> None:
     assert "as if today were 2026-12-20" in lab.output
     versions = tmp_path / "D" / "SyncForge Backups" / "Docs" / "SyncForge Versions"
     assert len(list(versions.iterdir())) == 2
+    assert lab("cleanup", key.mount_point, "--as-of", "2026-12-20", "--list", probe=probe) == OK
+    assert "Listed only (--list): nothing was deleted." in lab.output
+    assert "the deletion is NOT" not in lab.output
+    assert len(list(versions.iterdir())) == 2
     lab.answer = "YES"
     assert lab("cleanup", key.mount_point, "--as-of", "2026-12-20", probe=probe) == OK
+    assert "the deletion is NOT" in lab.output
     assert "Deleted 1 old version(s)" in lab.output
     assert [f.read_bytes() for f in versions.iterdir()] == [b"version 1"]
     assert (tmp_path / "D" / "SyncForge Backups" / "Docs" / "report.txt").read_bytes() == (

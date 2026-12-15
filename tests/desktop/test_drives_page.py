@@ -16,11 +16,13 @@ from syncforge.application.drives import (
     OtherDrive,
 )
 from syncforge.domain.enums import SetPolicy, SpaceLevel
+from syncforge.domain.identifiers import new_volume_id
 from syncforge.domain.paths import make_relative_path
 from syncforge.domain.volumes import FAT32_MAX_FILE_BYTES
 from syncforge.interfaces.desktop import texts
 from syncforge.interfaces.desktop.drives_page import DrivesPage
 
+VOLUME = new_volume_id()
 pytestmark = pytest.mark.desktop
 NOW = datetime.now(UTC)
 GB = 1024**3
@@ -28,6 +30,7 @@ GB = 1024**3
 
 def record(**changes: object) -> DriveRecord:
     values: dict[str, object] = {
+        "volume_id": VOLUME,
         "label": "KEY",
         "connection": Connection.RECOGNISED,
         "mount_point": "D:\\",
@@ -123,7 +126,9 @@ def test_no_drive_yet(qapp: QApplication) -> None:
     assert "Aucun support préparé" in shown(DrivesView((), ()))
 
 
-def test_the_page_has_no_button_that_acts(qapp: QApplication) -> None:
+def test_without_actions_the_page_only_reads(qapp: QApplication) -> None:
     page = DrivesPage(lambda: DrivesView((detail(record()),), ()), lambda: NOW)
     page.refresh()
-    assert [b.text() for b in page.findChildren(QPushButton)] == ["Actualiser"]
+    texts_shown = {b.text() for b in page.findChildren(QPushButton)}
+    assert texts_shown == {"Actualiser", "Arrêter après le fichier en cours", "Masquer"}
+    assert not page.check_buttons and not page.check_boxes

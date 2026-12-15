@@ -81,6 +81,19 @@ class SqliteScheduleCatalog:
             if cursor.rowcount != 1:
                 raise EntryNotFoundError(f"No automatic task number {schedule_id}.")
 
+    def set_period(self, schedule_id: int, period: timedelta) -> Schedule:
+        """Another period; the last run is kept, so the next one is counted from it."""
+        current = self.get(schedule_id)
+        Schedule(
+            0, current.kind, current.set_id, current.volume_id, period, None, None, current.pair_id
+        )  # validates first
+        with guarded_transaction(self._db):
+            self._db.execute(
+                "UPDATE schedules SET period_seconds = ? WHERE id = ?",
+                (int(period.total_seconds()), schedule_id),
+            )
+        return self.get(schedule_id)
+
     def record_run(self, schedule_id: int, *, at: datetime, status: str, done: bool) -> None:
         """``done``: the task did its work and waits for its next period; otherwise it is
         tried again at the next pass (a failed backup is never counted as made)."""

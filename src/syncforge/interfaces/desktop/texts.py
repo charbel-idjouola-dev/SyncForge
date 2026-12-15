@@ -7,6 +7,7 @@ built here so that it can be translated in one place.
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 
+from syncforge.application.drives import CheckOutcome, CleanupOutcome
 from syncforge.application.first_run import DriveOption, DriveState, Simulation, Started
 from syncforge.application.history import (
     DetailLine,
@@ -78,6 +79,8 @@ def period(every: timedelta) -> str:
         return "chaque jour"
     if days == 7:
         return "chaque semaine"
+    if days == 30:
+        return "chaque mois"
     return f"tous les {days} jours"
 
 
@@ -582,3 +585,63 @@ RULES_EXPLANATION = (
 )
 
 TWO_WAY_RULES = "Exclusions : pas encore possibles pour une synchronisation deux sens"
+
+
+# ----- Actions on a drive (09 j) ------------------------------------------------------
+
+PROBLEMS_LISTED = 10
+
+
+def check_outcome(outcome: CheckOutcome) -> str:
+    """The summary after "Vérifier maintenant"."""
+    name = f"« {outcome.label} »"
+    read = f"{plural(outcome.verified, 'copie relue', 'copies relues')} et intacte"
+    read += "s" if outcome.verified > 1 else ""
+    head = (
+        f"Vérification de {name} arrêtée : {read} jusque-là."
+        if outcome.cancelled
+        else f"Vérification de {name} terminée : {read}."
+    )
+    lines = [head]
+    problems = [(p, "abîmée") for p in outcome.damaged] + [
+        (p, "manquante") for p in outcome.missing
+    ]
+    if problems:
+        lines.append(
+            plural(len(problems), "copie abîmée ou manquante", "copies abîmées ou manquantes")
+            + " : elles ne servent plus. La prochaine sauvegarde recopie les fichiers encore"
+            " présents sur l'ordinateur. Rien n'a été supprimé."
+        )
+        lines += [f"  {path} : {state}" for path, state in problems[:PROBLEMS_LISTED]]
+        if len(problems) > PROBLEMS_LISTED:
+            lines.append(f"  … et {len(problems) - PROBLEMS_LISTED} autres")
+    elif not outcome.cancelled:
+        lines.append("Aucune copie abîmée ni manquante. Rien n'a été modifié sur le support.")
+    if outcome.edited:
+        lines.append(
+            plural(outcome.edited, "fichier modifié", "fichiers modifiés")
+            + " sur le support depuis la dernière synchronisation : la prochaine s'en occupe."
+        )
+    if outcome.recovery_problem:
+        lines.append(f"Fichiers de récupération : {outcome.recovery_problem}")
+    return "\n".join(lines)
+
+
+def cleanup_outcome(outcome: CleanupOutcome) -> str:
+    lines = [
+        f"Nettoyage de « {outcome.label} » : "
+        + plural(outcome.deleted, "ancienne version supprimée", "anciennes versions supprimées")
+        + f", {size(outcome.freed_bytes)} libérés."
+    ]
+    if outcome.kept:
+        lines.append(plural(len(outcome.kept), "version gardée", "versions gardées") + " :")
+        lines += [f"  {path} : {reason}" for path, reason in outcome.kept[:PROBLEMS_LISTED]]
+    if outcome.unrecorded:
+        lines.append(
+            plural(len(outcome.unrecorded), "version supprimée", "versions supprimées")
+            + " du support mais pas notée dans le catalogue :"
+        )
+        lines += [f"  {path} : {reason}" for path, reason in outcome.unrecorded[:PROBLEMS_LISTED]]
+    if outcome.recovery_problem:
+        lines.append(f"Fichiers de récupération : {outcome.recovery_problem}")
+    return "\n".join(lines)

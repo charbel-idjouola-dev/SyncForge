@@ -15,6 +15,7 @@ import syncforge
 from syncforge.application.ports.volumes import ProbedVolume, VolumeProbe
 from syncforge.infrastructure.catalog.database import open_catalog
 from syncforge.infrastructure.decisions import Decisions
+from syncforge.infrastructure.drive_care import DriveCare
 from syncforge.infrastructure.drives import load_drives
 from syncforge.infrastructure.first_run import FirstRun
 from syncforge.infrastructure.history import History
@@ -69,6 +70,7 @@ def build_window(
         protections=Protections(
             folder / "lab-catalog.sqlite3", probe, pc_store=folder, clock=clock
         ),
+        drive_care=DriveCare(folder / "lab-catalog.sqlite3", probe, clock=clock),
         run=run,
         clock=clock,
         settings=load_settings(folder),
