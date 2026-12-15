@@ -64,12 +64,14 @@ class ProtectedPage(QScrollArea):
         *,
         go_restore: Callable[[], object] | None = None,
         copy_now: Callable[[list[str]], object] | None = None,
+        open_versions: Callable[[str, str], object] | None = None,
     ) -> None:
         super().__init__()
         self._service = service
         self._clock = clock
         self._go_restore = go_restore
         self._copy_now = copy_now
+        self._open_versions = open_versions
         self.folders: tuple[FolderProtection, ...] = ()
         self.shown_files: list[FileProtection] = []
         self.setWidgetResizable(True)
@@ -168,6 +170,12 @@ class ProtectedPage(QScrollArea):
         else:
             self.restore_button.hide()
         restore_row.addWidget(self.restore_button)
+        self.history_button = _button("Historique des versions…", "primary")
+        self.history_button.clicked.connect(self._history)
+        self.history_button.setEnabled(False)
+        if open_versions is None:
+            self.history_button.hide()
+        restore_row.addWidget(self.history_button)
         outer.addWidget(card(self.file_title, self.file_meaning, self.copies, restore_row))
         outer.addStretch(1)
 
@@ -267,6 +275,7 @@ class ProtectedPage(QScrollArea):
         index = _row(self.file_tree)
         file = self.shown_files[index] if 0 <= index < len(self.shown_files) else None
         self.copies.clear()
+        self.history_button.setEnabled(file is not None and bool(file.copies))
         if file is None:
             self.file_title.setText("Choisissez un fichier")
             self.file_meaning.setText("")
@@ -297,6 +306,16 @@ class ProtectedPage(QScrollArea):
         folder = self.current_folder
         if folder is not None and self._copy_now is not None:
             self._copy_now(self._names_to_copy(folder))
+
+    @property
+    def current_file(self) -> FileProtection | None:
+        index = _row(self.file_tree)
+        return self.shown_files[index] if 0 <= index < len(self.shown_files) else None
+
+    def _history(self) -> None:
+        folder, file = self.current_folder, self.current_file
+        if folder is not None and file is not None and self._open_versions is not None:
+            self._open_versions(folder.source, file.path)
 
     def _say(self, text: str) -> None:
         self.status.setText(text)

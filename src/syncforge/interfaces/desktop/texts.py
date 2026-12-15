@@ -28,6 +28,7 @@ from syncforge.application.protected import (
     Level,
 )
 from syncforge.application.protections import RunOutcome, RunPlan
+from syncforge.application.versions import Comparison, DiffKind, VersionLine, VersionState
 from syncforge.domain.enums import SetPolicy, SpaceLevel
 
 MONTHS = (
@@ -719,3 +720,55 @@ def protections_line(folder: FolderProtection) -> str:
         for p in folder.protections
     ]
     return " · ".join(parts)
+
+
+# ----- Historique des versions (09 n, D09-h) ----------------------------------------------
+
+VERSION_STATE = {
+    VersionState.AVAILABLE: "intacte",
+    VersionState.SUSPECT: "abîmée",
+    VersionState.MISSING: "absente du support",
+}
+
+
+def version_kind(version: VersionLine) -> str:
+    if version.current:
+        return "Actuelle"
+    if version.in_trash:
+        return "Supprimée de l'ordinateur"
+    return "Ancienne version"
+
+
+def version_state(version: VersionLine, now: datetime) -> str:
+    text = VERSION_STATE[version.state]
+    if version.last_verified_at is not None:
+        text += f" (vérifiée {moment(version.last_verified_at, now)})"
+    return text
+
+
+def comparison_text(result: Comparison, now: datetime) -> str:
+    older = moment(result.older.saved_at, now)
+    newer = moment(result.newer.saved_at, now)
+    head = f"De la version enregistrée {older} à celle enregistrée {newer}"
+    if result.kind is DiffKind.SAME:
+        return f"{head}\nMême contenu : les deux versions sont identiques."
+    if result.kind is DiffKind.FACTS:
+        return "\n".join(
+            [
+                head,
+                "Ce n'est pas un texte, ou il fait plus de 2 Mo : seuls ses repères sont comparés.",
+                f"Taille : {size(result.older.size_bytes)} → {size(result.newer.size_bytes)}",
+                f"Empreinte : {result.older.sha256[:16]}… → {result.newer.sha256[:16]}…",
+            ]
+        )
+    lines = [
+        head,
+        f"{plural(result.added, 'ligne ajoutée', 'lignes ajoutées')},"
+        f" {plural(result.removed, 'ligne retirée', 'lignes retirées')}"
+        " (+ ajoutée, - retirée).",
+        "",
+        *result.lines,
+    ]
+    if result.more:
+        lines.append(f"… et {plural(result.more, 'autre ligne')} de différences.")
+    return "\n".join(lines)

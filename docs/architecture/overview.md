@@ -344,3 +344,16 @@ version and the two-way base. `interfaces/desktop/protected_page.py` shows the f
 a folder's files (most at risk first) and a file's copies. Reads only.
 
 See `docs/milestones/09m-protected-data.md`.
+
+## Historique des versions (milestone 09 n)
+
+`application/versions.py` holds the versions of one file (`VersionLine`, newest first)
+and the comparison of two (`compare`: line by line for a text up to 2 MB, otherwise
+size and fingerprint). `infrastructure/versions.py` (`Versions`) reads them from the
+catalog (every stored copy of the file, whatever its state, and for a two-way pair the
+drive file and the kept copies), protects or unprotects a backup or mirror version
+(D03.5, catalog only), and copies a version out of the drive (open, export) checking
+its fingerprint; it never writes on the drive. `interfaces/desktop/versions_dialog.py`
+is the window, opened from Données protégées and from Restaurer.
+
+See `docs/milestones/09n-versions.md`.

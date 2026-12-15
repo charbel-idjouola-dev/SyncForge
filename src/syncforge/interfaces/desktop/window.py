@@ -29,6 +29,7 @@ from syncforge.infrastructure.history import History
 from syncforge.infrastructure.protected_data import ProtectedData
 from syncforge.infrastructure.protections import Protections
 from syncforge.infrastructure.restoring import Restorer
+from syncforge.infrastructure.versions import Versions
 from syncforge.interfaces.desktop.assistant import Assistant
 from syncforge.interfaces.desktop.background import Runner
 from syncforge.interfaces.desktop.decisions_page import DecisionsPage, ask
@@ -41,6 +42,7 @@ from syncforge.interfaces.desktop.restore_page import RestorePage
 from syncforge.interfaces.desktop.settings import DisplaySettings, save_settings
 from syncforge.interfaces.desktop.theme import Palette, ThemeChoice, resolve, stylesheet
 from syncforge.interfaces.desktop.tray import ICON, TrayIcon
+from syncforge.interfaces.desktop.versions_dialog import VersionsDialog
 from syncforge.interfaces.desktop.widgets import label
 
 PAGES = (
@@ -77,6 +79,7 @@ class MainWindow(QMainWindow):
         drive_care: DriveCare | None = None,
         automation: Automation | None = None,
         protected: ProtectedData | None = None,
+        versions: Versions | None = None,
         run: Runner,
         clock: Callable[[], datetime],
         settings: DisplaySettings,
@@ -118,7 +121,11 @@ class MainWindow(QMainWindow):
             load_drives, clock, care=drive_care, run=run, other_work=self._other_work
         )
         self.decisions = DecisionsPage(decisions, run, clock, on_deletions=self.home.set_pending)
-        self.restore = RestorePage(restorer, run, clock)
+        self._versions = versions
+        self.versions_dialog: VersionsDialog | None = None
+        self.restore = RestorePage(
+            restorer, run, clock, open_versions=self.open_versions if versions else None
+        )
         self.history = HistoryPage(
             history, clock, go_restore=lambda: self.show_page(PAGES.index("Restaurer"))
         )
@@ -128,6 +135,7 @@ class MainWindow(QMainWindow):
             clock,
             go_restore=lambda: self.show_page(PAGES.index("Restaurer")),
             copy_now=self.copy_from_protected,
+            open_versions=self.open_versions if versions else None,
         )
         self.nav: dict[str, QPushButton] = {}
         group = QButtonGroup(self)
@@ -196,6 +204,16 @@ class MainWindow(QMainWindow):
             self.settings_page.refresh()
         elif current is self.protected:
             self.protected.refresh()
+
+    def open_versions(self, source: str, path: str) -> VersionsDialog | None:
+        """Historique des versions of one file (09 n), over the window."""
+        if self._versions is None:
+            return None
+        self.versions_dialog = VersionsDialog(
+            self._versions, source, path, self._clock, parent=self
+        )
+        self.versions_dialog.open()
+        return self.versions_dialog
 
     def copy_from_protected(self, names: list[str]) -> None:
         """ "Sauvegarder maintenant" of a folder: the copy runs and is followed on Accueil."""

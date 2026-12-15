@@ -86,8 +86,10 @@ class RestorePage(QScrollArea):
         confirm: Confirm = ask,
         chooser: Chooser = choose_folder,
         opener: Callable[[Path], None] = open_folder,
+        open_versions: Callable[[str, str], object] | None = None,
     ) -> None:
         super().__init__()
+        self._open_versions = open_versions
         self._service = service
         self._run = run
         self._clock = clock
@@ -187,9 +189,15 @@ class RestorePage(QScrollArea):
         self.versions.currentRowChanged.connect(self._version_changed)
         self.version_button = _button("Restaurer cette version")
         self.version_button.clicked.connect(self._restore_version)
+        self.history_button = _button("Historique des versions…")
+        self.history_button.clicked.connect(self._history)
+        self.history_button.setEnabled(False)
+        if open_versions is None:
+            self.history_button.hide()
         version_row = QHBoxLayout()
         version_row.addWidget(self.version_button)
         version_row.addStretch(1)
+        version_row.addWidget(self.history_button)
         outer.addWidget(card(self.versions_title, self.versions_hint, self.versions, version_row))
 
         # Where
@@ -381,8 +389,16 @@ class RestorePage(QScrollArea):
         value = item.data(0, PATH_ROLE)
         return next((f for f in self._files if str(f.path) == value), None)
 
+    def _history(self) -> None:
+        """Historique des versions (09 n) of the file shown, from its backup's folder."""
+        choice = self.current
+        file = self._file_of(self.tree.currentItem())
+        if choice is not None and file is not None and self._open_versions is not None:
+            self._open_versions(choice.source_root, str(file.path))
+
     def _show_versions(self, item: QTreeWidgetItem | None) -> None:
         file = self._file_of(item)
+        self.history_button.setEnabled(file is not None)
         self.versions.clear()
         if file is None:
             self.versions_title.setText("Versions")
