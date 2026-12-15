@@ -28,7 +28,7 @@ class World(ProtectedWorld):
 
     def change(self, text: str, name: str = "lettre.txt") -> None:
         self.lab.now += timedelta(hours=1)
-        (self.docs / name).write_text(text, encoding="utf-8")
+        (self.docs / name).write_bytes(text.encode())  # the same bytes on Windows (no CRLF)
         assert self.protections.run_now(self.name(), Progress(), StopRequest()).done
 
     def name(self) -> str:
