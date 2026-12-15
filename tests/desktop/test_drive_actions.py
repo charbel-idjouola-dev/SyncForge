@@ -15,6 +15,7 @@ from syncforge.infrastructure.drive_care import DriveCare
 from syncforge.infrastructure.drives import load_drives
 from syncforge.interfaces.desktop.background import Runner, immediately
 from syncforge.interfaces.desktop.drives_page import DrivesPage
+from syncforge.interfaces.desktop.window import PAGES
 
 pytestmark = pytest.mark.desktop
 
@@ -179,7 +180,7 @@ def test_quit_during_a_check_stops_it_then_quits(qapp: QApplication, tmp_path: P
     later = Later()
     answers = Answers(yes=True)
     window, quit_app, _ = tray_setup(qapp, tmp_path, run=later, answers=answers)
-    window.show_page(3)
+    window.show_page(PAGES.index("Supports"))
     (volume,) = window.drives.check_buttons
     window.drives.check_buttons[volume].click()
     assert window.busy and window.drives.busy is not None
