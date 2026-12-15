@@ -124,3 +124,25 @@ def test_the_window_has_the_page_and_copies_from_it(qapp: QApplication, tmp_path
     assert files(page) == [("lettre.txt", "Copie unique")]
     page.restore_button.click()
     assert window.nav["Restaurer"].isChecked()
+
+
+def test_the_copies_column_counts_every_copy_and_says_its_state(
+    qapp: QApplication, lab: Session, tmp_path: Path
+) -> None:
+    """Lab 09 m: a changed file showed "aucun support" while its copy was listed."""
+    world = World(tmp_path, lab)
+    world.protect(SetPolicy.VERSIONED)
+    world.protect(SetPolicy.MIRROR, world.other.mount_point)
+    (world.docs / "lettre.txt").write_text("changé", encoding="utf-8")
+    (world.docs / "nouveau.txt").write_text("neuf", encoding="utf-8")
+    page = make_page(world)
+    column = {
+        item.text(0): item.text(2)
+        for i in range(page.file_tree.topLevelItemCount())
+        if (item := page.file_tree.topLevelItem(i)) is not None
+    }
+    assert column == {
+        "nouveau.txt": "aucune copie",
+        "lettre.txt": "2 supports, copie plus ancienne",
+        "Factures/janvier.txt": "2 supports à jour",
+    }

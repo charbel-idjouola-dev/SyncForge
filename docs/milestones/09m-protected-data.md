@@ -32,5 +32,13 @@ versions are for restoring, not for protection.
 
 ## Tests
 
-675 tests. Counter-checks on 2026-12-15: 11 out of 11 caught (one missed at first, a
+676 tests. Counter-checks on 2026-12-15: 11 out of 11 caught (one missed at first, a
 damaged two-way copy: a test was added).
+
+## Lab (2026-12-16, Windows 11)
+
+All steps passed. One finding: in the list of files, a changed file showed "aucun
+support" in the Copies column while its copy on "Clé de test" was listed below (the
+column only counted current copies). The column now counts every copy by drive and
+says its state: "2 supports à jour", "1 support, copie plus ancienne", "1 support,
+copie abîmée", "aucune copie".

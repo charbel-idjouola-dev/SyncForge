@@ -698,7 +698,17 @@ def copy_line(copy: CopyFact, now: datetime) -> str:
 
 
 def drives_count(file: FileProtection) -> str:
-    return "aucun support" if not file.drives else plural(file.drives, "support")
+    """The Copies column: ``2 supports à jour``, ``1 support, copie plus ancienne``...
+
+    Every copy is counted (by drive), not only the current ones (lab 09 m: a changed
+    file showed "aucun support" while its copy was listed below)."""
+    if not file.copies:
+        return "aucune copie"
+    if file.drives:
+        return f"{plural(file.drives, 'support')} à jour"
+    held = len({c.volume_id for c in file.copies})
+    state = "plus ancienne" if file.level is Level.OLDER else "abîmée"
+    return f"{plural(held, 'support')}, copie {state}"
 
 
 def protections_line(folder: FolderProtection) -> str:
