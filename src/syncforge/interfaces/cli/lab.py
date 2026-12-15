@@ -16,6 +16,7 @@ Usage::
     uv run python -m syncforge.interfaces.cli.lab restore-files Documents [Docs\\report.pdf]
         [--version 2] [--to C:\\Restored]
     uv run python -m syncforge.interfaces.cli.lab cleanup E: [--as-of 2027-12-31] [--free-mb 100]
+        [--list]
     uv run python -m syncforge.interfaces.cli.lab verify E:
     uv run python -m syncforge.interfaces.cli.lab schedule-backup Documents [--every 1d]
     uv run python -m syncforge.interfaces.cli.lab schedule-verify E: [--every 7d]
@@ -36,7 +37,8 @@ moves are reproduced by renames, deletions go to ``SyncForge Trash`` after a yes
 confirmation; a current file is replaced only after a verified protection copy.
 ``versions``, ``protect`` and ``unprotect`` only touch the catalog.
 ``cleanup`` deletes old versions allowed by the retention rules, after a typed
-confirmation; ``--as-of`` judges the rules at another date, to try them.
+confirmation; ``--as-of`` judges the rules at another date, to try them (the
+deletion is real); ``--list`` only lists, never asks and never deletes.
 ``verify`` reads back every copy of a drive and marks damaged or missing ones
 (never deletes). ``run-due`` runs the automatic tasks that are due, asks nothing,
 appends to ``automatic-runs.log`` and never sends mirror deletions to the trash;
@@ -580,7 +582,9 @@ def command_protect(lab: Lab, set_name: str, file: str, number: int, *, protect:
     return OK
 
 
-def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | None) -> int:
+def command_cleanup(
+    lab: Lab, target: str, as_of: str | None, free_mb: int | None, *, list_only: bool = False
+) -> int:
     found = find(lab, target)
     if found is None:
         return REFUSED
@@ -620,6 +624,14 @@ def command_cleanup(lab: Lab, target: str, as_of: str | None, free_mb: int | Non
         lab.say(
             f"Warning: this frees {_size(plan.freed_bytes)}, less than the "
             f"{_size(target_bytes or 0)} asked. The rest is kept by the rules."
+        )
+    if list_only:
+        lab.say("Listed only (--list): nothing was deleted.")
+        return OK
+    if as_of is not None:
+        lab.say(
+            "Warning: the date is simulated, the deletion is NOT: these versions will be"
+            " gone for good."
         )
     if not _confirmed(
         lab,
@@ -1310,6 +1322,9 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
     cleanup.add_argument("drive", help="for example E:")
     cleanup.add_argument("--as-of", help="judge the rules at this date (YYYY-MM-DD), to try them")
     cleanup.add_argument("--free-mb", type=int, help="stop once this much space is freed")
+    cleanup.add_argument(
+        "--list", action="store_true", help="only list what could be deleted; nothing is asked"
+    )
     args = parser.parse_args(argv)
     match args.command:
         case "list":
@@ -1357,7 +1372,7 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
         case "resolve":
             return command_resolve(lab, args.sync, args.file, args.keep)
         case _:
-            return command_cleanup(lab, args.drive, args.as_of, args.free_mb)
+            return command_cleanup(lab, args.drive, args.as_of, args.free_mb, list_only=args.list)
 
 
 AUTOMATIC_LOG = "automatic-runs.log"

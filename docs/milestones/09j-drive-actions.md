@@ -49,3 +49,12 @@ opens.
 
 Render: the automatic-check list first sat at the end of the action buttons and ran
 off a small window; it is now in the card's details.
+
+## After the lab (2026-12-15)
+
+At step 5 the owner was asked to run the lab's `cleanup --as-of` and answer "non";
+`YES` was typed instead, and 288 old versions of the test folders were really deleted
+(current versions untouched, as the rules require). The instruction was at fault: a
+look should never need a command that can delete. The lab's `cleanup` now has
+`--list` (lists, asks nothing, deletes nothing), and with `--as-of` it warns that the
+date is simulated but the deletion is not.
