@@ -5,14 +5,16 @@ For now it shows the catalog of the volume lab (``lab-catalog.sqlite3``), read-o
 
 import sqlite3
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
 import syncforge
+from syncforge.application.ports.automation import StartupEntry, TaskScheduler, Unavailable
 from syncforge.application.ports.volumes import ProbedVolume, VolumeProbe
+from syncforge.infrastructure.automation import Automation
 from syncforge.infrastructure.catalog.database import open_catalog
 from syncforge.infrastructure.decisions import Decisions
 from syncforge.infrastructure.drive_care import DriveCare
@@ -23,7 +25,7 @@ from syncforge.infrastructure.overview import load_overview
 from syncforge.infrastructure.protections import Protections
 from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.cli.lab import lab_folder
-from syncforge.interfaces.desktop.background import Background, Runner, immediately
+from syncforge.interfaces.desktop.background import Background, Runner, immediately, locked
 from syncforge.interfaces.desktop.settings import load_settings
 from syncforge.interfaces.desktop.tray import tray_available
 from syncforge.interfaces.desktop.window import MainWindow
@@ -44,8 +46,27 @@ def default_probe() -> VolumeProbe:
     return WindowsVolumeProbe()
 
 
+def default_automation(folder: Path, clock: Callable[[], datetime]) -> Automation:
+    scheduler: TaskScheduler
+    startup: StartupEntry
+    if sys.platform == "win32":
+        from syncforge.infrastructure.platform.windows.automation import (
+            WindowsStartup,
+            WindowsTaskScheduler,
+        )
+
+        scheduler, startup = WindowsTaskScheduler(folder), WindowsStartup()
+    else:
+        scheduler = startup = Unavailable()
+    return Automation(folder / "lab-catalog.sqlite3", scheduler, startup, clock=clock)
+
+
 def build_window(
-    folder: Path, probe: VolumeProbe, run: Runner = immediately
+    folder: Path,
+    probe: VolumeProbe,
+    run: Runner = immediately,
+    *,
+    automation: Automation | None = None,
 ) -> tuple[MainWindow, sqlite3.Connection]:
     """The window and the catalog it reads (to close when the application quits)."""
     catalog = open_catalog(
@@ -71,6 +92,7 @@ def build_window(
             folder / "lab-catalog.sqlite3", probe, pc_store=folder, clock=clock
         ),
         drive_care=DriveCare(folder / "lab-catalog.sqlite3", probe, clock=clock),
+        automation=automation or default_automation(folder, clock),
         run=run,
         clock=clock,
         settings=load_settings(folder),
@@ -80,19 +102,25 @@ def build_window(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    app = QApplication(list(sys.argv if argv is None else argv))
+    """``--hidden`` (start with Windows, D09-f): only the icon near the clock."""
+    arguments = list(sys.argv if argv is None else argv)
+    hidden = "--hidden" in arguments
+    app = QApplication([a for a in arguments if a != "--hidden"])
     app.setApplicationName("SyncForge")
     app.setStyle("Fusion")
     folder = lab_folder()
     folder.mkdir(parents=True, exist_ok=True)
     background = Background()
-    window, catalog = build_window(folder, default_probe(), background)
+    window, catalog = build_window(folder, default_probe(), locked(background, folder))
     try:
         if tray_available():
             app.setQuitOnLastWindowClosed(False)  # the cross hides; Quitter is in the tray menu
             window.enable_tray()
-        window.show()
-        window.open_if_nothing_protected()
+        else:
+            hidden = False  # no icon to come back with: the window opens
+        if not hidden:
+            window.show()
+            window.open_if_nothing_protected()
         return app.exec()
     finally:
         background.shutdown()

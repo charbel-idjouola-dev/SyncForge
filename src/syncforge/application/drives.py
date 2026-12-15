@@ -14,7 +14,13 @@ from uuid import UUID
 from syncforge.domain.enums import SetPolicy, SpaceLevel
 from syncforge.domain.identifiers import VolumeId
 from syncforge.domain.paths import RelativePath
-from syncforge.domain.retention import StoredVersion, plan_cleanup, space_level
+from syncforge.domain.retention import (
+    DEFAULT_POLICY,
+    RetentionPolicy,
+    StoredVersion,
+    plan_cleanup,
+    space_level,
+)
 from syncforge.domain.volumes import FAT32_MAX_FILE_BYTES
 
 
@@ -115,6 +121,7 @@ def describe_drive(
     versions: Iterable[StoredVersion],
     *,
     now: datetime,
+    policy: RetentionPolicy = DEFAULT_POLICY,
 ) -> DriveDetail:
     copies = list(versions)
     contents: list[FolderContent] = []
@@ -122,7 +129,7 @@ def describe_drive(
         mine = [c for c in copies if c.current and _inside(c.path, folder.root)]
         contents.append(FolderContent(folder, len(mine), sum(c.size_bytes for c in mine)))
     old = [c for c in copies if not c.current]
-    plan = plan_cleanup(copies, now=now)
+    plan = plan_cleanup(copies, now=now, policy=policy)
     used: int | None = None
     space: SpaceLevel | None = None
     capacity, free = record.capacity_bytes, record.free_bytes

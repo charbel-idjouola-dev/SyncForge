@@ -38,6 +38,7 @@ from syncforge.engines.two_way import TwoWaySync
 from syncforge.infrastructure.catalog.database import open_catalog
 from syncforge.infrastructure.catalog.integrity import SqliteIntegrityCatalog
 from syncforge.infrastructure.catalog.retention import SqliteRetentionCatalog
+from syncforge.infrastructure.catalog.retention_settings import load_policy
 from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
@@ -90,7 +91,7 @@ def delete_old_versions(
         for kept in sync_catalog.kept(pair.id)
     }
     backup_copies = tuple(c for c in plan.copies if c.copy_id not in kept_by_id)
-    report = CleanupEngine(retention, clock=clock).execute(
+    report = CleanupEngine(retention, clock=clock, policy=load_policy(db)).execute(
         CleanupPlan(backup_copies, plan.prunable_bytes, plan.target_bytes),
         volume_id,
         adapter,
@@ -240,7 +241,9 @@ class DriveCare:
         with self._db() as db:
             label = self._label(db, volume_id)
             probed, _ = self._drive(db, volume_id)
-            plan = plan_cleanup(old_versions(db, volume_id), now=self._clock())
+            plan = plan_cleanup(
+                old_versions(db, volume_id), now=self._clock(), policy=load_policy(db)
+            )
             free = adapter_for(probed).free_bytes
         return CleanupPreview(
             label=label,
@@ -260,7 +263,7 @@ class DriveCare:
                 raise NotPossible("Le support est en lecture seule : rien n'a été supprimé.")
             now = self._clock()
             versions = old_versions(db, volume_id)
-            plan = plan_cleanup(versions, now=now)
+            plan = plan_cleanup(versions, now=now, policy=load_policy(db))
             wanted = set(chosen)
             copies = tuple(c for c in plan.copies if c.copy_id in wanted)
             report = delete_old_versions(
