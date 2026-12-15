@@ -306,3 +306,22 @@ See `docs/milestones/09i-rules-and-plan.md`.
   another operation runs; quitting during a check stops it after the file in progress.
 
 See `docs/milestones/09j-drive-actions.md`.
+
+## General settings (milestone 09 k)
+
+- **`infrastructure/automation.py`** (`Automation`): the view of the Réglages page,
+  switching the automatic copies on (registers the Task Scheduler task, then gives a
+  frequency to what had none: folders once a day, drives checked once a week) or off
+  (the task goes, the frequencies stay), the frequency of each folder, the retention
+  rules, the start with Windows.
+- **Ports** (`application/ports/automation.py`): `TaskScheduler`, `StartupEntry`;
+  `Unavailable` outside Windows. Windows (`platform/windows/automation.py`): the task
+  "SyncForge" registered by PowerShell as in milestone 08, the `Run` value
+  "SyncForge" of the user (`pythonw -m syncforge.interfaces.desktop.app --hidden`).
+- **Catalog v13**: table `retention_settings` (one row; weekly `NULL` = for ever),
+  read wherever the rules are judged (Supports, Nettoyer, the lab).
+- **One writer at a time** (`infrastructure/run_lock.py`): every background task of
+  the application and `run-due` take the same lock file; `run-due` skips its turn
+  (logged), the application says an automatic pass is running.
+
+See `docs/milestones/09k-settings.md`.

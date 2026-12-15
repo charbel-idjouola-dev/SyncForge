@@ -405,6 +405,16 @@ CREATE TABLE drive_names (
 ) STRICT;
 """
 
+SCHEMA_V13 = """
+CREATE TABLE retention_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    keep_all_days INTEGER NOT NULL CHECK (keep_all_days >= 0),
+    daily_days INTEGER NOT NULL CHECK (daily_days >= keep_all_days),
+    weekly_days INTEGER CHECK (weekly_days IS NULL OR weekly_days >= daily_days),
+    changed_at INTEGER NOT NULL
+) STRICT;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V1,
     SCHEMA_V2,
@@ -418,5 +428,6 @@ MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V10,
     SCHEMA_V11,
     SCHEMA_V12,
+    SCHEMA_V13,
 )
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)

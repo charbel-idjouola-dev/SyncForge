@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 import syncforge
 from syncforge.application.drives import DrivesView
 from syncforge.application.overview import Overview
+from syncforge.infrastructure.automation import Automation
 from syncforge.infrastructure.decisions import Decisions
 from syncforge.infrastructure.drive_care import DriveCare
 from syncforge.infrastructure.first_run import FirstRun
@@ -64,6 +65,7 @@ class MainWindow(QMainWindow):
         first_run: FirstRun,
         protections: Protections,
         drive_care: DriveCare | None = None,
+        automation: Automation | None = None,
         run: Runner,
         clock: Callable[[], datetime],
         settings: DisplaySettings,
@@ -109,7 +111,7 @@ class MainWindow(QMainWindow):
         self.history = HistoryPage(
             history, clock, go_restore=lambda: self.show_page(PAGES.index("Restaurer"))
         )
-        self.settings_page = SettingsPage(settings.theme, self.set_theme)
+        self.settings_page = SettingsPage(settings.theme, self.set_theme, automation)
         self.nav: dict[str, QPushButton] = {}
         group = QButtonGroup(self)
         for index, name in enumerate(PAGES):
@@ -171,6 +173,8 @@ class MainWindow(QMainWindow):
             self.restore.refresh()
         elif current is self.history:
             self.history.refresh()
+        elif current is self.settings_page:
+            self.settings_page.refresh()
 
     @property
     def palette_in_use(self) -> Palette:

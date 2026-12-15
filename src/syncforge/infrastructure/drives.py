@@ -22,6 +22,7 @@ from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import from_micros
 from syncforge.infrastructure.catalog.integrity import SqliteIntegrityCatalog
 from syncforge.infrastructure.catalog.retention import SqliteRetentionCatalog
+from syncforge.infrastructure.catalog.retention_settings import load_policy
 from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
@@ -85,6 +86,7 @@ def load_drives(db: sqlite3.Connection, probe: VolumeProbe, now: datetime) -> Dr
     sync = SqliteSyncCatalog(db)
     sets = SqliteBackupCatalog(db).list_sets()
     pairs = sync.list_pairs()
+    policy = load_policy(db)
     details: list[DriveDetail] = []
     for record in registry.all_records():
         volume_id = record.volume_id
@@ -124,7 +126,7 @@ def load_drives(db: sqlite3.Connection, probe: VolumeProbe, now: datetime) -> Dr
             if p.volume_id == volume_id
         ]
         versions = [*retention.stored_versions(volume_id), *sync.retention_copies(volume_id)]
-        details.append(describe_drive(drive, folders, versions, now=now))
+        details.append(describe_drive(drive, folders, versions, now=now, policy=policy))
     details.sort(key=lambda d: (d.record.connection is Connection.AWAY, d.record.label.casefold()))
     return DrivesView(
         tuple(details),

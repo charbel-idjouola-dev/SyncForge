@@ -2,8 +2,11 @@
 
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
 
 from PySide6.QtCore import QTimer
+
+from syncforge.infrastructure.run_lock import exclusive
 
 type Done = Callable[[object], None]
 """Receives the result, or the exception raised."""
@@ -42,3 +45,16 @@ def immediately(work: Callable[[], object], done: Done) -> None:
         done(error)
         return
     done(result)
+
+
+def locked(run: Runner, folder: Path) -> Runner:
+    """Each task holds the lock shared with the automatic pass (D09-f)."""
+
+    def runner(work: Callable[[], object], done: Done) -> None:
+        def guarded() -> object:
+            with exclusive(folder):
+                return work()
+
+        run(guarded, done)
+
+    return runner

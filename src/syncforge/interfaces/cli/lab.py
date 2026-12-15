@@ -50,14 +50,13 @@ from the future real catalog.
 """
 
 import argparse
-import contextlib
 import os
 import sqlite3
 import sys
 import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Protocol, TextIO
 
@@ -108,6 +107,7 @@ from syncforge.infrastructure.catalog.integrity import SqliteIntegrityCatalog
 from syncforge.infrastructure.catalog.recovery import SqliteRecoveryReader
 from syncforge.infrastructure.catalog.restores import SqliteRestoreLog
 from syncforge.infrastructure.catalog.retention import SqliteRetentionCatalog
+from syncforge.infrastructure.catalog.retention_settings import load_policy
 from syncforge.infrastructure.catalog.scans import SqliteScanCatalog
 from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
@@ -120,6 +120,7 @@ from syncforge.infrastructure.platform.common.connected import (
     refresh_recovery_files,
 )
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
+from syncforge.infrastructure.run_lock import holder, take_run_lock
 
 OK, FAILED, REFUSED = 0, 1, 2
 A = SyncAction
@@ -547,7 +548,10 @@ def command_versions(lab: Lab, set_name: str, file: str) -> int:
     if found is None:
         return REFUSED
     _, versions = found
-    verdicts = {j.copy.copy_id: j.verdict for j in judge(versions, now=lab.now())}
+    verdicts = {
+        j.copy.copy_id: j.verdict
+        for j in judge(versions, now=lab.now(), policy=load_policy(lab.catalog))
+    }
     for number, version in enumerate(versions, start=1):
         lab.say(
             f"{number}. {version.backed_up_at:%Y-%m-%d %H:%M:%S} UTC"
@@ -608,7 +612,10 @@ def command_cleanup(
         lab.say(f"Rules judged as if today were {as_of} (lab simulation).")
     target_bytes = None if free_mb is None else free_mb * 1024**2
     plan = plan_cleanup(
-        old_versions(lab.catalog, result.volume_id), now=now, target_bytes=target_bytes
+        old_versions(lab.catalog, result.volume_id),
+        now=now,
+        target_bytes=target_bytes,
+        policy=load_policy(lab.catalog),
     )
     if not plan.copies:
         lab.say("Nothing to delete: the rules keep every remaining version.")
@@ -1376,8 +1383,6 @@ def run(lab: Lab, argv: Sequence[str]) -> int:
 
 
 AUTOMATIC_LOG = "automatic-runs.log"
-RUN_LOCK = "run-due.lock"
-STALE_LOCK = timedelta(hours=12)
 
 
 class _Tee:
@@ -1396,21 +1401,6 @@ class _Tee:
             stream.flush()
 
 
-def take_run_lock(folder: Path, now: datetime) -> Path | None:
-    """One automatic run at a time; a lock older than 12 hours is from a crash."""
-    lock = folder / RUN_LOCK
-    with contextlib.suppress(FileNotFoundError):
-        age = now - datetime.fromtimestamp(lock.stat().st_mtime, UTC)
-        if age > STALE_LOCK:
-            lock.unlink()
-    try:
-        with lock.open("x", encoding="utf-8") as stream:
-            stream.write(f"{os.getpid()}\n")
-    except FileExistsError:
-        return None
-    return lock
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     folder = lab_folder()
@@ -1419,8 +1409,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     lock = None
     if automatic:
         lock = take_run_lock(folder, datetime.now(UTC))
-        if lock is None:
-            return OK  # another automatic run is working
+        if lock is None:  # another automatic run, or the application, is working
+            with (folder / AUTOMATIC_LOG).open("a", encoding="utf-8") as log:
+                log.write(
+                    f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC: skipped,"
+                    f" SyncForge is busy ({holder(folder) or 'unknown'}).\n"
+                )
+            return OK
     catalog = open_catalog(
         folder / "lab-catalog.sqlite3", application_version=syncforge.__version__
     )
