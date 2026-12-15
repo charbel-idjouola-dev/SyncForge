@@ -325,3 +325,12 @@ See `docs/milestones/09j-drive-actions.md`.
   (logged), the application says an automatic pass is running.
 
 See `docs/milestones/09k-settings.md`.
+
+## One SyncForge at a time (milestone 09 l)
+
+`interfaces/desktop/single_instance.py`: the first SyncForge holds `app.lock` next to
+the catalog (`QLockFile`, taken over when its process is gone) and listens on a local
+socket named after the user. A second one started by hand asks it to show its window
+and quits; started with Windows (`--hidden`) while one runs, it just quits.
+
+See `docs/milestones/09l-single-instance.md`.

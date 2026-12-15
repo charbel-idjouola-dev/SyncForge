@@ -50,8 +50,7 @@ Table `retention_settings` (one row).
 
 ## Not in this milestone
 
-Only one SyncForge window at a time is not enforced yet: starting it by hand while it
-already runs near the clock opens a second one (both share the lock).
+Only one SyncForge window at a time: done in milestone 09 l.
 
 ## Tests
 
