@@ -26,6 +26,7 @@ from syncforge.infrastructure.decisions import Decisions
 from syncforge.infrastructure.drive_care import DriveCare
 from syncforge.infrastructure.first_run import FirstRun
 from syncforge.infrastructure.history import History
+from syncforge.infrastructure.protected_data import ProtectedData
 from syncforge.infrastructure.protections import Protections
 from syncforge.infrastructure.restoring import Restorer
 from syncforge.interfaces.desktop.assistant import Assistant
@@ -35,13 +36,22 @@ from syncforge.interfaces.desktop.drives_page import DrivesPage
 from syncforge.interfaces.desktop.history_page import HistoryPage
 from syncforge.interfaces.desktop.home import HomePage
 from syncforge.interfaces.desktop.pages import SettingsPage
+from syncforge.interfaces.desktop.protected_page import ProtectedPage
 from syncforge.interfaces.desktop.restore_page import RestorePage
 from syncforge.interfaces.desktop.settings import DisplaySettings, save_settings
 from syncforge.interfaces.desktop.theme import Palette, ThemeChoice, resolve, stylesheet
 from syncforge.interfaces.desktop.tray import ICON, TrayIcon
 from syncforge.interfaces.desktop.widgets import label
 
-PAGES = ("Accueil", "Restaurer", "Décisions", "Supports", "Historique", "Réglages")
+PAGES = (
+    "Accueil",
+    "Données protégées",
+    "Restaurer",
+    "Décisions",
+    "Supports",
+    "Historique",
+    "Réglages",
+)
 
 
 def system_is_dark() -> bool | None:
@@ -66,6 +76,7 @@ class MainWindow(QMainWindow):
         protections: Protections,
         drive_care: DriveCare | None = None,
         automation: Automation | None = None,
+        protected: ProtectedData | None = None,
         run: Runner,
         clock: Callable[[], datetime],
         settings: DisplaySettings,
@@ -112,6 +123,12 @@ class MainWindow(QMainWindow):
             history, clock, go_restore=lambda: self.show_page(PAGES.index("Restaurer"))
         )
         self.settings_page = SettingsPage(settings.theme, self.set_theme, automation)
+        self.protected = ProtectedPage(
+            protected or ProtectedData(settings_folder / "lab-catalog.sqlite3", clock=clock),
+            clock,
+            go_restore=lambda: self.show_page(PAGES.index("Restaurer")),
+            copy_now=self.copy_from_protected,
+        )
         self.nav: dict[str, QPushButton] = {}
         group = QButtonGroup(self)
         for index, name in enumerate(PAGES):
@@ -125,6 +142,8 @@ class MainWindow(QMainWindow):
                 page = self.decisions
             elif name == "Restaurer":
                 page = self.restore
+            elif name == "Données protégées":
+                page = self.protected
             else:
                 page = self.history
             self.stack.addWidget(page)
@@ -175,6 +194,13 @@ class MainWindow(QMainWindow):
             self.history.refresh()
         elif current is self.settings_page:
             self.settings_page.refresh()
+        elif current is self.protected:
+            self.protected.refresh()
+
+    def copy_from_protected(self, names: list[str]) -> None:
+        """ "Sauvegarder maintenant" of a folder: the copy runs and is followed on Accueil."""
+        self.show_page(PAGES.index("Accueil"))
+        self.home.run_now(names)
 
     @property
     def palette_in_use(self) -> Palette:

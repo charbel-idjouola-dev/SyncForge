@@ -20,6 +20,13 @@ from syncforge.application.history import (
     QuietRuns,
 )
 from syncforge.application.overview import AttentionItem, AttentionKind, FolderFacts, Protection
+from syncforge.application.protected import (
+    CopyFact,
+    CopyState,
+    FileProtection,
+    FolderProtection,
+    Level,
+)
 from syncforge.application.protections import RunOutcome, RunPlan
 from syncforge.domain.enums import SetPolicy, SpaceLevel
 
@@ -645,3 +652,70 @@ def cleanup_outcome(outcome: CleanupOutcome) -> str:
     if outcome.recovery_problem:
         lines.append(f"Fichiers de récupération : {outcome.recovery_problem}")
     return "\n".join(lines)
+
+
+# ----- Données protégées (09 m, D09-g) ----------------------------------------------------
+
+LEVEL = {
+    Level.SEVERAL: "Plusieurs supports",
+    Level.SINGLE: "Copie unique",
+    Level.OLDER: "Copie plus ancienne",
+    Level.NEVER: "Jamais copié",
+    Level.DAMAGED: "Copie abîmée",
+}
+
+LEVEL_MEANING = {
+    Level.SEVERAL: "Des copies à jour sont sur au moins deux supports différents.",
+    Level.SINGLE: (
+        "Une copie à jour existe, mais sur un seul support : si ce support est perdu,"
+        " il n'y a plus de copie."
+    ),
+    Level.OLDER: (
+        "Le fichier a changé sur l'ordinateur depuis sa dernière copie :"
+        " la copie est plus ancienne. La prochaine copie le mettra à jour."
+    ),
+    Level.NEVER: "Ce fichier n'a encore jamais été copié.",
+    Level.DAMAGED: (
+        "Une vérification a trouvé sa copie abîmée ou absente."
+        " La prochaine copie la refera à partir du fichier de l'ordinateur."
+    ),
+}
+
+COPY_STATE = {
+    CopyState.CURRENT: "à jour",
+    CopyState.OLDER: "plus ancienne que le fichier",
+    CopyState.DAMAGED: "abîmée ou absente",
+}
+
+
+def copy_line(copy: CopyFact, now: datetime) -> str:
+    """``Sauvegarde « Documents » sur « KEY » : à jour, copiée hier à 19:46``."""
+    text = f"{POLICY[copy.policy]} « {copy.protection} » sur « {copy.drive_label} » :"
+    text += f" {COPY_STATE[copy.state]}"
+    if copy.copied_at is not None:
+        text += f", copiée {moment(copy.copied_at, now)}"
+    return text
+
+
+def drives_count(file: FileProtection) -> str:
+    """The Copies column: ``2 supports à jour``, ``1 support, copie plus ancienne``...
+
+    Every copy is counted (by drive), not only the current ones (lab 09 m: a changed
+    file showed "aucun support" while its copy was listed below)."""
+    if not file.copies:
+        return "aucune copie"
+    if file.drives:
+        return f"{plural(file.drives, 'support')} à jour"
+    held = len({c.volume_id for c in file.copies})
+    state = "plus ancienne" if file.level is Level.OLDER else "abîmée"
+    return f"{plural(held, 'support')}, copie {state}"
+
+
+def protections_line(folder: FolderProtection) -> str:
+    if not folder.protections:
+        return "Plus aucune protection."
+    parts = [
+        f"{POLICY[p.policy]} vers « {p.drive_label} »" + (" (plus suivi)" if p.stopped else "")
+        for p in folder.protections
+    ]
+    return " · ".join(parts)

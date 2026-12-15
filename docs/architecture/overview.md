@@ -334,3 +334,13 @@ socket named after the user. A second one started by hand asks it to show its wi
 and quits; started with Windows (`--hidden`) while one runs, it just quits.
 
 See `docs/milestones/09l-single-instance.md`.
+
+## Données protégées (milestone 09 m)
+
+`application/protected.py` judges each file of a followed folder by its copies
+(`judge`): only different drives count (D09-g). `infrastructure/protected_data.py`
+lists the computer's files (size and time only) against the last backup or mirror
+version and the two-way base. `interfaces/desktop/protected_page.py` shows the folders,
+a folder's files (most at risk first) and a file's copies. Reads only.
+
+See `docs/milestones/09m-protected-data.md`.
