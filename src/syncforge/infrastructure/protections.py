@@ -20,6 +20,7 @@ from syncforge.application.errors import SyncForgeError
 from syncforge.application.first_run import Progress, StopRequest
 from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
 from syncforge.application.protections import RunOutcome, RunPlan
+from syncforge.application.reports import DecisionKind
 from syncforge.domain.backups import BackupSet
 from syncforge.domain.enums import BackupItemStatus, SetPolicy, SyncAction
 from syncforge.domain.identifiers import VolumeId, new_volume_id
@@ -30,6 +31,7 @@ from syncforge.engines.mirror import plan_mirror
 from syncforge.engines.two_way import TwoWaySync
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import open_catalog
+from syncforge.infrastructure.catalog.decision_log import SqliteDecisionLog
 from syncforge.infrastructure.catalog.exclusions import SqliteExclusions
 from syncforge.infrastructure.catalog.following import SqliteFollowing
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
@@ -99,10 +101,12 @@ class Protections:
         with self._db() as db:
             found = self._find(db, name)
             SqliteFollowing(db).stop(found.id, found.kind, at=self._clock())
+            SqliteDecisionLog(db).record(DecisionKind.STOPPED, name, at=self._clock())
 
     def resume(self, name: str) -> None:
         with self._db() as db:
             SqliteFollowing(db).resume(self._find(db, name).id)
+            SqliteDecisionLog(db).record(DecisionKind.RESUMED, name, at=self._clock())
 
     # ----- Exclusion rules (09 i) ---------------------------------------------------------
 
@@ -123,11 +127,22 @@ class Protections:
         """The rule as stored. Nothing is copied or deleted now: the next copy follows it."""
         with self._db() as db:
             backup_set = self._set_for_rules(db, name)
-            return SqliteExclusions(db).add(backup_set.id, text, at=self._clock())
+            known = SqliteExclusions(db).rules(backup_set.id)
+            rule = SqliteExclusions(db).add(backup_set.id, text, at=self._clock())
+            if rule not in known:
+                SqliteDecisionLog(db).record(
+                    DecisionKind.RULE_ADDED, name, at=self._clock(), detail=rule
+                )
+            return rule
 
     def remove_rule(self, name: str, rule: str) -> None:
         with self._db() as db:
-            SqliteExclusions(db).remove(self._set_for_rules(db, name).id, rule)
+            backup_set = self._set_for_rules(db, name)
+            if rule in SqliteExclusions(db).rules(backup_set.id):
+                SqliteExclusions(db).remove(backup_set.id, rule)
+                SqliteDecisionLog(db).record(
+                    DecisionKind.RULE_REMOVED, name, at=self._clock(), detail=rule
+                )
 
     # ----- What a copy would do (09 i, UI-15) ------------------------------------------
 

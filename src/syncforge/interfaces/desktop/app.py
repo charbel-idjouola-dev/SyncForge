@@ -24,6 +24,7 @@ from syncforge.infrastructure.history import History
 from syncforge.infrastructure.overview import load_overview
 from syncforge.infrastructure.protected_data import ProtectedData
 from syncforge.infrastructure.protections import Protections
+from syncforge.infrastructure.reports import Reports
 from syncforge.infrastructure.restoring import Restorer
 from syncforge.infrastructure.versions import Versions
 from syncforge.interfaces.cli.lab import lab_folder
@@ -97,6 +98,7 @@ def build_window(
         drive_care=DriveCare(folder / "lab-catalog.sqlite3", probe, clock=clock),
         automation=automation or default_automation(folder, clock),
         protected=ProtectedData(folder / "lab-catalog.sqlite3", clock=clock),
+        reports=Reports(folder / "lab-catalog.sqlite3", probe, clock=clock),
         versions=Versions(
             folder / "lab-catalog.sqlite3",
             probe,

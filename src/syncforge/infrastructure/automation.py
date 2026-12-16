@@ -22,11 +22,13 @@ from syncforge.application.automation import (
     FolderFrequency,
 )
 from syncforge.application.ports.automation import StartupEntry, TaskScheduler
+from syncforge.application.reports import DecisionKind, every_text, policy_text
 from syncforge.domain.enums import ScheduleKind, SetPolicy
 from syncforge.domain.retention import RetentionPolicy
 from syncforge.domain.schedules import Schedule
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import open_catalog
+from syncforge.infrastructure.catalog.decision_log import SqliteDecisionLog
 from syncforge.infrastructure.catalog.following import SqliteFollowing
 from syncforge.infrastructure.catalog.retention_settings import load_policy, save_policy
 from syncforge.infrastructure.catalog.schedules import SqliteScheduleCatalog
@@ -163,12 +165,17 @@ class Automation:
                         at=now,
                     )
                     drives.append(record.label)
+            SqliteDecisionLog(db).record(DecisionKind.AUTOMATIC_ON, "SyncForge", at=now)
         return Defaults(tuple(sorted(folders, key=str.casefold)), tuple(drives))
 
     def switch_off(self) -> None:
         """The task goes; the frequencies stay, for when it comes back."""
         if self._scheduler.available:
             self._scheduler.remove()
+            with self._db() as db:
+                SqliteDecisionLog(db).record(
+                    DecisionKind.AUTOMATIC_OFF, "SyncForge", at=self._clock()
+                )
 
     # ----- Frequency of one folder ----------------------------------------------------
 
@@ -182,6 +189,9 @@ class Automation:
             kind = ScheduleKind.BACKUP if backup_set is not None else ScheduleKind.SYNC
             owner = backup_set.id if backup_set is not None else pair.id  # type: ignore[union-attr]
             task = self._task(catalog.all(), kind, owner)
+            SqliteDecisionLog(db).record(
+                DecisionKind.FREQUENCY, name, at=self._clock(), detail=every_text(every)
+            )
             if every is None:
                 if task is not None:
                     catalog.remove(task.id)
@@ -207,6 +217,12 @@ class Automation:
         """For every drive. Nothing is deleted now."""
         with self._db() as db:
             save_policy(db, policy, at=self._clock())
+            SqliteDecisionLog(db).record(
+                DecisionKind.RETENTION,
+                "toutes les clés",
+                at=self._clock(),
+                detail=policy_text(policy),
+            )
 
     def set_startup(self, on: bool) -> None:
         if not self._startup.available:
@@ -215,3 +231,7 @@ class Automation:
             self._startup.enable()
         else:
             self._startup.disable()
+        with self._db() as db:
+            SqliteDecisionLog(db).record(
+                DecisionKind.STARTUP, "SyncForge", at=self._clock(), detail="on" if on else "off"
+            )

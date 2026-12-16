@@ -20,6 +20,7 @@ from uuid import UUID
 import syncforge
 from syncforge.application.errors import SyncForgeError
 from syncforge.application.ports.volumes import VolumeProbe
+from syncforge.application.reports import DecisionKind
 from syncforge.application.versions import (
     TEXT_AT_MOST,
     Comparison,
@@ -36,6 +37,7 @@ from syncforge.domain.identifiers import FileVersionId
 from syncforge.domain.paths import make_relative_path
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import from_micros, open_catalog
+from syncforge.infrastructure.catalog.decision_log import SqliteDecisionLog
 from syncforge.infrastructure.catalog.retention import SqliteRetentionCatalog
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
@@ -105,6 +107,7 @@ class Versions:
                     lines.append(
                         VersionLine(
                             key=f"copy:{copy_id}",
+                            file=path,
                             protection=backup_set.name,
                             policy=backup_set.policy,
                             volume_id=volume,
@@ -131,6 +134,7 @@ class Versions:
                     lines.append(
                         VersionLine(
                             key=f"sync:{pair.id}:{path}",
+                            file=path,
                             protection=pair.name,
                             policy=SetPolicy.TWO_WAY,
                             volume_id=volume,
@@ -153,6 +157,7 @@ class Versions:
                     lines.append(
                         VersionLine(
                             key=f"kept:{kept.id}",
+                            file=path,
                             protection=pair.name,
                             policy=SetPolicy.TWO_WAY,
                             volume_id=volume,
@@ -180,10 +185,19 @@ class Versions:
         with self._db() as db:
             version_id = _version_id(db, version)
             retention = SqliteRetentionCatalog(db)
-            if protected:
+            changed = (
                 retention.protect(version_id, at=self._clock(), note=None)
-            else:
-                retention.unprotect(version_id)
+                if protected
+                else retention.unprotect(version_id)
+            )
+            if changed:
+                SqliteDecisionLog(db).record(
+                    DecisionKind.PROTECT if protected else DecisionKind.UNPROTECT,
+                    version.protection,
+                    at=self._clock(),
+                    detail=version.file,
+                    about_at=version.saved_at,
+                )
 
     # ----- Reading a version from the drive ---------------------------------------------
 

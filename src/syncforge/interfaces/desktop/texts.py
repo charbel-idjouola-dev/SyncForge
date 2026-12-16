@@ -21,6 +21,7 @@ from syncforge.application.history import (
 )
 from syncforge.application.overview import AttentionItem, AttentionKind, FolderFacts, Protection
 from syncforge.application.protected import (
+    LEVELS_IN_ORDER,
     CopyFact,
     CopyState,
     FileProtection,
@@ -28,6 +29,13 @@ from syncforge.application.protected import (
     Level,
 )
 from syncforge.application.protections import RunOutcome, RunPlan
+from syncforge.application.reports import (
+    Decision,
+    DecisionKind,
+    DriveActivity,
+    FolderActivity,
+    PeriodReport,
+)
 from syncforge.application.restore import PointContent, RestorePoint
 from syncforge.application.versions import Comparison, DiffKind, VersionLine, VersionState
 from syncforge.domain.enums import SetPolicy, SpaceLevel
@@ -803,3 +811,161 @@ def point_note(content: PointContent, now: datetime) -> str:
             + (f" et {more} autres." if more > 0 else ".")
         )
     return "\n".join(lines)
+
+
+# ----- Rapports (09 p, D09.6, D09-j) ------------------------------------------------------
+
+_CHOICE = {"pc": "garder l'ordinateur", "key": "garder la clé", "both": "garder les deux"}
+
+
+def _every(detail: str | None) -> str:
+    if not detail or detail == "none":
+        return "à la main"
+    hours = int(detail.removesuffix("h"))
+    return period(timedelta(hours=hours))
+
+
+def _days(text: str) -> str:
+    return "sans limite" if text == "forever" else plural(int(text.removesuffix("d")), "jour")
+
+
+def decision_text(decision: Decision, now: datetime) -> str:
+    """What the person decided, in one sentence."""
+    K, subject, detail = DecisionKind, decision.subject, decision.detail or ""
+    version = (
+        f" (version {moment(decision.about_at, now)})" if decision.about_at is not None else ""
+    )
+    match decision.kind:
+        case K.CONFLICT:
+            path, _, choice = detail.partition("\t")
+            return f"Conflit sur {path} dans « {subject} » : {_CHOICE.get(choice, choice)}"
+        case K.DELETIONS:
+            chosen, _, proposed = detail.partition("/")
+            return (
+                f"Suppressions dans « {subject} » : {chosen} acceptée(s) sur {proposed}"
+                " proposée(s), mises à la corbeille de la clé"
+            )
+        case K.PROTECT:
+            return f"Version protégée : {detail}{version}, « {subject} »"
+        case K.UNPROTECT:
+            return f"Version plus protégée : {detail}{version}, « {subject} »"
+        case K.RULE_ADDED:
+            return f"Règle d'exclusion ajoutée à « {subject} » : {detail}"
+        case K.RULE_REMOVED:
+            return f"Règle d'exclusion retirée de « {subject} » : {detail}"
+        case K.STOPPED:
+            return f"« {subject} » n'est plus suivi (ses copies restent sur la clé)"
+        case K.RESUMED:
+            return f"« {subject} » est de nouveau suivi"
+        case K.DRIVE_RENAMED:
+            if subject == detail:  # known before 0.25: the old name was not kept
+                return f"Clé renommée « {detail} »"
+            return f"Clé « {subject} » renommée « {detail} »"
+        case K.CLEANUP:
+            gone = plural(
+                int(detail or 0), "ancienne version supprimée", "anciennes versions supprimées"
+            )
+            return f"Nettoyage de « {subject} » : {gone}"
+        case K.AUTOMATIC_ON:
+            return "Copies automatiques activées"
+        case K.AUTOMATIC_OFF:
+            return "Copies automatiques désactivées"
+        case K.FREQUENCY:
+            return f"Fréquence de « {subject} » : {_every(detail)}"
+        case K.CHECK_FREQUENCY:
+            return f"Vérification automatique de « {subject} » : {_every(detail)}"
+        case K.RETENTION:
+            keep_all, daily, weekly = [*detail.split(), "0d", "0d", "0d"][:3]
+            return (
+                f"Règles de conservation : tout pendant {_days(keep_all)}, une par jour"
+                f" pendant {_days(daily)}, une par semaine pendant {_days(weekly)}"
+            )
+        case K.STARTUP:
+            return "Démarrage avec Windows " + ("activé" if detail == "on" else "désactivé")
+
+
+def folder_activity(activity: FolderActivity) -> str:
+    text = (
+        f"{POLICY_OF_KIND[activity.kind]} « {activity.name} » :"
+        f" {plural(activity.runs, 'passage')},"
+        f" {plural(activity.copied, 'fichier copié', 'fichiers copiés')}"
+        f" ({size(activity.bytes_copied)})"
+    )
+    if activity.failed_runs:
+        failed = plural(
+            activity.failed_runs, "passage en échec ou incomplet", "passages en échec ou incomplets"
+        )
+        text += f", {failed}"
+    if activity.problems:
+        text += f", {plural(activity.problems, 'fichier non copié', 'fichiers non copiés')}"
+    return text
+
+
+POLICY_OF_KIND = {
+    EventKind.BACKUP: "Sauvegarde",
+    EventKind.MIRROR: "Miroir",
+    EventKind.SYNC: "Deux sens",
+}
+
+
+def drive_activity(activity: DriveActivity) -> str:
+    text = f"Clé « {activity.label} » : {plural(activity.checks, 'vérification')}"
+    if activity.checks:
+        text += (
+            f", {plural(activity.damaged, 'copie abîmée ou absente', 'copies abîmées ou absentes')}"
+            if activity.damaged
+            else ", aucune copie abîmée"
+        )
+    if activity.deleted_versions:
+        cleaned = plural(
+            activity.deleted_versions, "ancienne version nettoyée", "anciennes versions nettoyées"
+        )
+        text += f", {cleaned}"
+    if activity.used_ratio is not None:
+        text += f", pleine à {round(activity.used_ratio * 100)} %"
+    if activity.free_bytes is not None:
+        text += f" ({size(activity.free_bytes)} libres)"
+    return text
+
+
+def protection_line(report: PeriodReport) -> str:
+    parts = [f"{LEVEL[level]} : {number(report.files(level))}" for level in LEVELS_IN_ORDER[::-1]]
+    return " · ".join(parts)
+
+
+def period_report(report: PeriodReport, now: datetime) -> str:
+    """The readable report (TXT)."""
+    out = [
+        "Rapport SyncForge — bilan",
+        f"Période : {PERIOD[report.period].lower()}, fait {moment(now, now)}"
+        " (heure de cet ordinateur)",
+        "",
+        f"Protection aujourd'hui ({plural(report.all_files, 'fichier')} suivis) :",
+        f"  {protection_line(report)}",
+    ]
+    if report.excluded:
+        out.append(
+            f"  {plural(report.excluded, 'fichier exclu', 'fichiers exclus')} par vos règles"
+        )
+    out += ["", "Copies :"]
+    out += [f"  {folder_activity(a)}" for a in report.folders] or ["  Aucune copie sur la période."]
+    out += ["", "Clés :"]
+    out += [f"  {drive_activity(d)}" for d in report.drives] or ["  Aucune clé."]
+    out += [
+        "",
+        f"Restaurations : {number(report.restores)}"
+        f" ({plural(report.restored, 'fichier restauré', 'fichiers restaurés')})",
+        f"Conflits tranchés : {number(report.conflicts_decided)}",
+        "",
+        "Ce qui n'a pas marché :",
+    ]
+    out += [
+        f"  {moment(e.at, now)} — {event_title(e)} : {event_summary(e)}"
+        + (f" ({e.note})" if e.note else "")
+        for e in report.problems
+    ] or ["  Rien."]
+    out += ["", "Vos décisions :"]
+    out += [f"  {moment(d.at, now)} — {decision_text(d, now)}" for d in report.decisions] or [
+        "  Aucune sur la période."
+    ]
+    return "\n".join(out) + "\n"
