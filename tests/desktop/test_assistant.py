@@ -97,7 +97,7 @@ def test_protect_a_folder_from_start_to_end(
     shown = assistant(lab, tmp_path, FakeProbe(key), documents, answers, done=done)
     assert shown.step == 0 and not shown.next_button.isEnabled()
     shown.folder_button.click()
-    assert shown.folder_text.text() == str(documents)
+    assert shown.folder_list.item(0).text() == str(documents)
     shown.next_button.click()
     assert shown.drive_list.count() == 1 and "« MACLE »" in shown.drive_list.item(0).text()
     assert "nouvelle" in shown.drive_list.item(0).text()
@@ -111,7 +111,7 @@ def test_protect_a_folder_from_start_to_end(
     assert list(Path(key.mount_point).iterdir()) == []  # nothing written yet
     shown.next_button.click()
     assert len(answers.asked) == 1
-    assert shown.step == 4 and shown.finished_copy is not None and shown.finished_copy.done
+    assert shown.step == 4 and shown.outcome is not None and shown.outcome.done
     assert shown.result_text.text().startswith("C'est fait : votre dossier est protégé.")
     assert "2 fichiers copiés vers la clé" in shown.result_text.text()
     assert shown.progress_text.text() == "2 fichiers sur 2"
@@ -128,7 +128,7 @@ def test_a_refused_confirmation_writes_nothing(
     shown = assistant(lab, tmp_path, FakeProbe(key), documents, Answers(yes=False))
     to_simulation(shown)
     shown.next_button.click()
-    assert shown.step == 3 and shown.finished_copy is None
+    assert shown.step == 3 and shown.outcome is None
     assert list(Path(key.mount_point).iterdir()) == []
 
 
@@ -143,7 +143,7 @@ def test_back_keeps_the_choices(
     assert shown.step == 2 and shown.policy is SetPolicy.MIRROR
     shown.back_button.click()
     shown.back_button.click()
-    assert shown.step == 0 and shown.folder_text.text() == str(documents)
+    assert shown.step == 0 and shown.folder_list.item(0).text() == str(documents)
 
 
 def test_drives_that_cannot_be_used_cannot_be_chosen(
@@ -224,8 +224,62 @@ def test_the_window_stays_open_during_the_copy_and_can_stop_it(
     shown.stop_button.click()
     assert "Arrêt demandé" in shown.progress_text.text()
     later.finish()  # the copy, which sees the stop request at once
-    assert not shown.running and shown.finished_copy is not None
-    assert shown.finished_copy.status == "cancelled"
+    assert not shown.running and shown.outcome is not None
+    assert shown.outcome.started[0].status == "cancelled"
     assert shown.result_text.text().startswith("Copie arrêtée à votre demande.")
     shown.reject()
     assert not shown.isVisible()
+
+
+def test_several_folders_at_once(
+    qapp: QApplication, lab: Session, tmp_path: Path, documents: Path
+) -> None:
+    photos, others = tmp_path / "A" / "Photos", tmp_path / "B" / "Photos"
+    for folder, text in ((photos, "mer"), (others, "montagne")):
+        folder.mkdir(parents=True)
+        (folder / "vue.txt").write_text(text, encoding="utf-8")
+    key = drive(tmp_path / "D")
+    picked = iter([documents, photos, photos, others, tmp_path])
+    answers = Answers()
+    service = FirstRun(
+        tmp_path / "lab.sqlite3", FakeProbe(key), pc_store=tmp_path / "s", clock=lambda: lab.now
+    )
+    shown = Assistant(
+        service, immediately, lambda: lab.now, chooser=lambda _: next(picked), confirm=answers
+    )
+    assert not shown.remove_button.isEnabled()
+    shown.folder_button.click()
+    shown.folder_button.click()
+    shown.folder_button.click()  # the same again
+    assert shown.folder_list.count() == 2 and "déjà dans la liste" in shown.problem.text()
+    shown.folder_button.click()
+    shown.folder_button.click()  # the folder that holds all the others
+    shown.next_button.click()
+    assert shown.step == 0 and "retirez l'un des deux" in shown.problem.text()
+    shown.remove_button.click()
+    assert shown.folder_list.count() == 3
+    shown.next_button.click()
+    shown.next_button.click()
+    shown.next_button.click()
+    text = shown.simulation_text.text()
+    assert "3 dossiers" in text and "« Photos (2) »" in text
+    assert "En tout, à copier vers la clé : 4 fichiers" in text
+    shown.next_button.click()
+    assert "« Photos (2) »" in answers.asked[0]
+    assert shown.outcome is not None and shown.outcome.done
+    assert shown.result_text.text().startswith("C'est fait : vos 3 dossiers sont protégés.")
+    assert shown.progress_text.text() == "4 fichiers sur 4"
+    copies = Path(key.mount_point) / "SyncForge Backups"
+    assert (copies / "Photos" / "vue.txt").read_text(encoding="utf-8") == "mer"
+    assert (copies / "Photos (2)" / "vue.txt").read_text(encoding="utf-8") == "montagne"
+
+
+def test_an_external_disk_is_shown_as_not_supported_yet(
+    qapp: QApplication, lab: Session, tmp_path: Path, documents: Path
+) -> None:
+    disk = drive(tmp_path / "E", label="DISQUE", kind=DriveType.EXTERNAL)
+    shown = assistant(lab, tmp_path, FakeProbe(disk), documents, Answers())
+    shown.folder_button.click()
+    shown.next_button.click()
+    assert "pas encore pris en charge" in shown.drive_list.item(0).text()
+    assert shown.drive is None and not shown.next_button.isEnabled()

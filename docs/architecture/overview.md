@@ -385,3 +385,14 @@ history events, the protected data and the drives; `technical` is its JSON.
 them and exports the report (TXT or JSON).
 
 See `docs/milestones/09p-reports.md`.
+
+## External disks and several folders (milestone 09 q)
+
+`DriveType` gains `EXTERNAL` and `VIRTUAL`, decided by the Windows probe
+(`classify_fixed`: any doubt stays `FIXED`). `may_hold_copies`
+(`infrastructure/platform/common/external_drives.py`) is the only place that says which
+kinds of drive may be written; external disks are off by default.
+`FirstRun.simulate_all` / `start_all` protect several folders in a row (`Batch`), with
+distinct names (`Photos (2)`).
+
+See `docs/milestones/09q-drives-and-folders.md`.

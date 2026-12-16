@@ -223,3 +223,126 @@ def test_a_backup_and_a_mirror_of_the_same_folder_stay_apart(
     assert not list(backup.rglob("SyncForge Trash"))
     tracked = catalog.tracked_files(sets["Documents"].id)
     assert {str(p) for p in tracked} == {"lettre.txt", "Factures/janvier.txt"}
+
+
+def two_photos(tmp_path: Path) -> tuple[Path, Path]:
+    """Two folders of the same name but for the case, with the same file name inside."""
+    one, two = tmp_path / "A" / "Photos", tmp_path / "B" / "photos"
+    for folder, text in ((one, "mer"), (two, "montagne")):
+        folder.mkdir(parents=True)
+        (folder / "vue.txt").write_text(text, encoding="utf-8")
+    return one, two
+
+
+@pytest.mark.parametrize("policy", list(SetPolicy))
+def test_two_folders_of_the_same_name(lab: Session, tmp_path: Path, policy: SetPolicy) -> None:
+    key = drive(tmp_path / "D")
+    setup = service(tmp_path, FakeProbe(key), lab)
+    for folder in two_photos(tmp_path):
+        assert setup.start(Choice(folder, key.mount_point, policy), Progress(), StopRequest()).done
+    found = sorted(
+        (p.parent.name, p.read_text(encoding="utf-8"))
+        for p in Path(key.mount_point).rglob("vue.txt")
+    )
+    assert found == [("Photos", "mer"), ("photos (2)", "montagne")]
+    for folder in two_photos_again(tmp_path):  # the numbered one is recognised too
+        with pytest.raises(NotPossible, match="déjà protégé"):
+            setup.name_for(folder, policy)
+
+
+def two_photos_again(tmp_path: Path) -> tuple[Path, Path]:
+    return tmp_path / "A" / "Photos", tmp_path / "B" / "photos"
+
+
+def test_several_folders_are_protected_together(
+    lab: Session, tmp_path: Path, documents: Path
+) -> None:
+    key = drive(tmp_path / "D")
+    setup = service(tmp_path, FakeProbe(key), lab)
+    choices = [
+        Choice(f, key.mount_point, SetPolicy.VERSIONED) for f in (documents, *two_photos(tmp_path))
+    ]
+    simulations = setup.simulate_all(choices)
+    names = [s.name for s in simulations]
+    assert names == ["Documents", "Photos", "photos (2)"]
+    assert list(Path(key.mount_point).iterdir()) == []
+    progress = Progress()
+    batch = setup.start_all(choices, progress, StopRequest())
+    assert batch.done and [s.name for s in batch.started] == names
+    assert (progress.done, progress.total) == (4, 4)  # the two vue.txt count apart
+
+
+def test_folders_are_refused_twice_or_one_inside_another(
+    lab: Session, tmp_path: Path, documents: Path
+) -> None:
+    setup = service(tmp_path, FakeProbe(), lab)
+    with pytest.raises(NotPossible, match="au moins un"):
+        setup.check_folders([])
+    with pytest.raises(NotPossible, match="deux fois"):
+        setup.check_folders([documents, documents])
+    for pair in ([documents, documents / "Factures"], [documents / "Factures", documents]):
+        with pytest.raises(NotPossible, match="déjà dans"):
+            setup.check_folders(pair)
+    beside = tmp_path / "Documents 2"
+    beside.mkdir()
+    setup.check_folders([documents, beside])
+
+
+def test_folders_must_fit_together(
+    lab: Session, tmp_path: Path, documents: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from syncforge.application.first_run import RESERVE_BYTES, all_fit
+    from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
+
+    key = drive(tmp_path / "D")
+    setup = service(tmp_path, FakeProbe(key), lab)
+    one, _ = two_photos(tmp_path)  # 3 bytes, and Documents 15
+    choices = [Choice(f, key.mount_point, SetPolicy.VERSIONED) for f in (documents, one)]
+    monkeypatch.setattr(LocalVolumeAdapter, "free_bytes", property(lambda _: RESERVE_BYTES + 17))
+    simulations = setup.simulate_all(choices)
+    assert all(s.enough_space for s in simulations) and not all_fit(simulations)
+    with pytest.raises(NotPossible, match="Pas assez de place"):
+        setup.start_all(choices, Progress(), StopRequest())
+    assert list(Path(key.mount_point).iterdir()) == [] and setup.nothing_protected()
+
+
+def test_one_refused_folder_does_not_stop_the_others(
+    lab: Session, tmp_path: Path, documents: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = drive(tmp_path / "D")
+    setup = service(tmp_path, FakeProbe(key), lab)
+    one, two = two_photos(tmp_path)
+    create = SqliteBackupCatalog.create_set
+
+    def failing(self: SqliteBackupCatalog, name: str, **rest: object) -> object:
+        if name == "Photos":
+            raise NotPossible("panne")
+        return create(self, name, **rest)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(SqliteBackupCatalog, "create_set", failing)
+    batch = setup.start_all(
+        [Choice(f, key.mount_point, SetPolicy.VERSIONED) for f in (one, two, documents)],
+        Progress(),
+        StopRequest(),
+    )
+    assert batch.refused == (("Photos", "panne"),) and not batch.done
+    # The names announced are kept, even though « Photos » is free after all.
+    assert [s.name for s in batch.started] == ["photos (2)", "Documents"]
+
+
+def test_after_a_stop_the_next_folders_are_not_begun(
+    lab: Session, tmp_path: Path, documents: Path
+) -> None:
+    key = drive(tmp_path / "D")
+    setup = service(tmp_path, FakeProbe(key), lab)
+    one, _ = two_photos(tmp_path)
+    stop = StopRequest()
+    stop.request()
+    batch = setup.start_all(
+        [Choice(f, key.mount_point, SetPolicy.VERSIONED) for f in (documents, one)],
+        Progress(),
+        stop,
+    )
+    assert [s.status for s in batch.started] == ["cancelled"]
+    assert batch.skipped == ("Photos",) and not batch.done
+    assert [s.name for s in SqliteBackupCatalog(lab.catalog).list_sets()] == ["Documents"]

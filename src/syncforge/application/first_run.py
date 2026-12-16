@@ -10,6 +10,7 @@ protections.
 """
 
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -29,6 +30,8 @@ class DriveState(StrEnum):
     NEW = "new"
     """Never prepared: SyncForge can prepare it (a .syncforge folder, nothing else)."""
     NOT_REMOVABLE = "not_removable"
+    EXTERNAL_OFF = "external_off"
+    """An external disk: recognised, but not accepted yet (D11-e)."""
     READ_ONLY = "read_only"
     UNCERTAIN = "uncertain"
     """Prepared, but SyncForge is not certain which drive it is: never written."""
@@ -44,6 +47,11 @@ class DriveOption:
     @property
     def usable(self) -> bool:
         return self.state in (DriveState.READY, DriveState.NEW)
+
+
+def numbered(folder: str, number: int) -> str:
+    """``Photos``, then ``Photos (2)``: two folders of the same name (D11-e)."""
+    return folder if number == 1 else f"{folder} ({number})"
 
 
 def protection_name(folder: str, policy: SetPolicy) -> str:
@@ -94,6 +102,16 @@ class Simulation:
     @property
     def total_steps(self) -> int:
         return self.files + self.from_drive
+
+
+def space_for(simulations: Sequence[Simulation]) -> int:
+    """Needed on the drive for all of them, the reserve counted once."""
+    return sum(s.bytes_to_copy for s in simulations) + RESERVE_BYTES
+
+
+def all_fit(simulations: Sequence[Simulation]) -> bool:
+    """Whether the copies fit together, not only one by one."""
+    return bool(simulations) and space_for(simulations) <= min(s.free_bytes for s in simulations)
 
 
 class Progress:
@@ -147,3 +165,18 @@ class Started:
     @property
     def done(self) -> bool:
         return self.status == "completed"
+
+
+@dataclass(frozen=True, slots=True)
+class Batch:
+    """The outcome of the first copies of several folders, one after the other."""
+
+    started: tuple[Started, ...]
+    refused: tuple[tuple[str, str], ...] = ()
+    """``(name, reason)``: not protected, the others are."""
+    skipped: tuple[str, ...] = ()
+    """Not begun: the person stopped before. They are not followed."""
+
+    @property
+    def done(self) -> bool:
+        return not self.refused and not self.skipped and all(s.done for s in self.started)

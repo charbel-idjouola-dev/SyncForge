@@ -50,6 +50,7 @@ from syncforge.infrastructure.platform.common.connected import (
     identify_connected,
     refresh_recovery_files,
 )
+from syncforge.infrastructure.platform.common.external_drives import may_hold_copies
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
 
 
@@ -159,6 +160,8 @@ class DriveCare:
     def _refresh(
         self, db: sqlite3.Connection, probed: ProbedVolume, volume_id: VolumeId
     ) -> str | None:
+        if not may_hold_copies(probed):
+            return "SyncForge n'écrit pas sur ce type de disque : récupération pas mise à jour."
         if probed.read_only:
             return "le support est en lecture seule : fichiers de récupération pas mis à jour."
         return refresh_recovery_files(db, probed, volume_id, self._clock())
@@ -264,6 +267,8 @@ class DriveCare:
         with self._db() as db:
             label = self._label(db, volume_id)
             probed, result = self._drive(db, volume_id)
+            if not may_hold_copies(probed):
+                raise NotPossible("SyncForge n'écrit pas sur ce type de disque.")
             if probed.read_only:
                 raise NotPossible("Le support est en lecture seule : rien n'a été supprimé.")
             now = self._clock()

@@ -90,7 +90,7 @@ def test_home_acts_through_the_assistant_and_the_folder_buttons(window: MainWind
     home = window.home
     shown = sorted(b.text() for b in home.findChildren(QPushButton) if b.isVisibleTo(home))
     assert shown == sorted(
-        ["Protéger un dossier", "Tout sauvegarder", "Actualiser"]
+        ["Protéger des dossiers", "Tout sauvegarder", "Actualiser"]
         + ["Sauvegarder maintenant", "Voir avant", "Arrêter le suivi"] * 2
         + ["Exclusions"]  # not for the two-way folder (09 i)
     )

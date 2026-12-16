@@ -21,7 +21,7 @@ from uuid import UUID
 import syncforge
 from syncforge.application.errors import SyncForgeError
 from syncforge.application.ports.sync import SyncPair
-from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
+from syncforge.application.ports.volumes import ProbedVolume, VolumeProbe
 from syncforge.application.reports import DecisionKind
 from syncforge.domain.backups import BackupSet
 from syncforge.domain.enums import ConflictChoice, SetPolicy, SyncAction
@@ -45,6 +45,7 @@ from syncforge.infrastructure.platform.common.connected import (
     identify_connected,
     refresh_recovery_files,
 )
+from syncforge.infrastructure.platform.common.external_drives import may_hold_copies
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
 
 A = SyncAction
@@ -157,7 +158,7 @@ class Decisions:
         if found is None:
             raise NotPossible(f"The drive {label!r} is not connected or not recognised.")
         probed, _ = found
-        if probed.drive_type is not DriveType.REMOVABLE or probed.read_only:
+        if not may_hold_copies(probed) or probed.read_only:
             raise NotPossible(
                 f"The drive {label!r} cannot be written (not removable or read-only)."
             )

@@ -10,6 +10,11 @@ from syncforge.domain.volumes import SystemHints
 class DriveType(StrEnum):
     REMOVABLE = "removable"
     FIXED = "fixed"
+    """A disk of the computer, or one whose connection is not known for certain."""
+    EXTERNAL = "external"
+    """A USB hard disk: Windows calls it fixed, its bus says otherwise (D11-e)."""
+    VIRTUAL = "virtual"
+    """A disk kept in a file (VHD), used to rehearse an external disk."""
     OTHER = "other"
 
 

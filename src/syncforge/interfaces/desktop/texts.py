@@ -8,7 +8,15 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 
 from syncforge.application.drives import CheckOutcome, CleanupOutcome
-from syncforge.application.first_run import DriveOption, DriveState, Simulation, Started
+from syncforge.application.first_run import (
+    Batch,
+    DriveOption,
+    DriveState,
+    Simulation,
+    Started,
+    all_fit,
+    space_for,
+)
 from syncforge.application.history import (
     DetailLine,
     Details,
@@ -369,6 +377,7 @@ DRIVE_STATE = {
     DriveState.READY: "prête",
     DriveState.NEW: "nouvelle : SyncForge la préparera",
     DriveState.NOT_REMOVABLE: "pas une clé amovible : SyncForge n'y écrit pas",
+    DriveState.EXTERNAL_OFF: "disque dur externe : pas encore pris en charge",
     DriveState.READ_ONLY: "protégée en écriture",
     DriveState.UNCERTAIN: "SyncForge n'est pas certain de son identité : il n'y écrit pas",
 }
@@ -405,6 +414,12 @@ def policy_name(policy: SetPolicy) -> str:
     return POLICY_CHOICE[policy][0].removesuffix(" (conseillé)")
 
 
+PREPARED_FIRST = (
+    "La clé sera d'abord préparée : SyncForge y crée le dossier .syncforge."
+    " Vos fichiers sur la clé ne sont pas touchés, rien n'est formaté."
+)
+
+
 def simulation_text(simulation: Simulation) -> list[str]:
     lines = [
         f"« {simulation.name} » : {policy_name(simulation.policy)}",
@@ -429,12 +444,74 @@ def simulation_text(simulation: Simulation) -> list[str]:
             " il sera ignoré, le reste est copié."
         )
     if simulation.prepare_drive:
-        lines.append(
-            "La clé sera d'abord préparée : SyncForge y crée le dossier .syncforge."
-            " Vos fichiers sur la clé ne sont pas touchés, rien n'est formaté."
-        )
+        lines.append(PREPARED_FIRST)
     lines.append("Votre dossier est seulement lu : aucun de vos fichiers n'est modifié.")
     return lines
+
+
+def simulations_text(simulations: Sequence[Simulation]) -> list[str]:
+    """One folder: its whole simulation. Several: a line each, then the total."""
+    if len(simulations) == 1:
+        return simulation_text(simulations[0])
+    first = simulations[0]
+    lines = [f"{plural(len(simulations), 'dossier')} : {policy_name(first.policy)}"]
+    for one in simulations:
+        line = f"• « {one.name} » : {plural(one.files, 'fichier')}, {size(one.bytes_to_copy)}"
+        if one.from_drive:
+            already = plural(one.from_drive, "fichier")
+            line += f" ; déjà sur la clé, à copier vers l'ordinateur : {already}"
+        if one.unreadable:
+            count = plural(len(one.unreadable), "dossier illisible", "dossiers illisibles")
+            line += f" ; {count}, ignoré" + ("s" if len(one.unreadable) > 1 else "")
+        lines += [line, f"   vers {one.destination}"]
+    files = sum(s.files for s in simulations)
+    total = sum(s.bytes_to_copy for s in simulations)
+    free = min(s.free_bytes for s in simulations)
+    lines.append(f"En tout, à copier vers la clé : {plural(files, 'fichier')}, {size(total)}")
+    lines.append(
+        f"Place libre sur la clé : {size(free)}"
+        + (
+            " — c'est assez."
+            if all_fit(simulations)
+            else f" — pas assez ({size(space_for(simulations))} nécessaires avec la réserve)."
+        )
+    )
+    if first.prepare_drive:
+        lines.append(PREPARED_FIRST)
+    if first.policy is SetPolicy.TWO_WAY and any(s.from_drive for s in simulations):
+        lines.append("Les fichiers déjà sur la clé seront ajoutés à vos dossiers.")
+    else:
+        lines.append("Vos dossiers sont seulement lus : aucun de vos fichiers n'est modifié.")
+    return lines
+
+
+def batch_text(batch: Batch) -> str:
+    if len(batch.started) == 1 and not batch.refused and not batch.skipped:
+        return started_text(batch.started[0])
+    followed = len(batch.started)
+    if batch.done:
+        lines = [f"C'est fait : vos {number(followed)} dossiers sont protégés."]
+    else:
+        lines = ["Terminé, mais tout n'a pas été copié."]
+    for one in batch.started:
+        line = f"• « {one.name} » : {plural(one.copied, 'fichier copié', 'fichiers copiés')}"
+        line += f" vers la clé ({size(one.bytes_copied)})"
+        if one.to_computer:
+            line += f", {number(one.to_computer)} vers l'ordinateur"
+        if one.failed:
+            line += f" ; non copiés : {', '.join(one.failed[:3])}"
+            line += "…" if len(one.failed) > 3 else ""
+        elif one.status == "cancelled":
+            line += " ; arrêté, le reste sera copié la prochaine fois"
+        elif not one.done:
+            line += f" ; interrompu : {one.note}"
+        lines.append(line + ".")
+    lines += [f"• « {name} » : pas protégé. {reason}" for name, reason in batch.refused]
+    lines += [f"• « {name} » : pas commencé, pas protégé." for name in batch.skipped]
+    problem = next((s.recovery_problem for s in batch.started if s.recovery_problem), None)
+    if problem:
+        lines.append(f"Les fichiers de secours de la clé n'ont pas pu être mis à jour : {problem}")
+    return "\n".join(lines)
 
 
 def started_text(started: Started) -> str:

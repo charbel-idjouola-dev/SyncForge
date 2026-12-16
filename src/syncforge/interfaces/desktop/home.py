@@ -101,7 +101,7 @@ class HomePage(QScrollArea):
         self.next_run = label("", "muted", wrap=True)
         titles.addWidget(self.next_run)
         header.addLayout(titles, 1)
-        self.protect_button = QPushButton("Protéger un dossier")
+        self.protect_button = QPushButton("Protéger des dossiers")
         self.protect_button.setObjectName("primary")
         self.protect_button.setToolTip("Ouvrir l'assistant : un dossier, une clé, une protection")
         if on_protect is not None:

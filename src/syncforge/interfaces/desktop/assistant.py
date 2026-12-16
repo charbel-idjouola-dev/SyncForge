@@ -1,14 +1,15 @@
-"""The first-run assistant: protect a folder in five steps (D09.1, UI-01).
+"""The first-run assistant: protect folders in five steps (D09.1, UI-01).
 
-1 the folder, 2 the drive, 3 the kind of protection, 4 the simulation (nothing is
-written), 5 the first copy, after a confirmation. Every step can go back; closing
-before step 5 changes nothing. During the copy the window cannot be closed: the copy
-can only be stopped after the file in progress (D09.7).
+1 the folders (one or more, D11-e), 2 the drive, 3 the kind of protection, 4 the
+simulation (nothing is written), 5 the first copies, after a confirmation. Every step
+can go back; closing before step 5 changes nothing. During the copies the window cannot
+be closed: they can only be stopped after the file in progress (D09.7).
 """
 
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent
@@ -16,12 +17,14 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QDialog,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
     QProgressBar,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -31,11 +34,12 @@ from syncforge.application.errors import SyncForgeError
 from syncforge.application.first_run import (
     DEFAULT_POLICY,
     POLICIES,
+    Batch,
     DriveOption,
     Progress,
     Simulation,
-    Started,
     StopRequest,
+    all_fit,
 )
 from syncforge.domain.enums import SetPolicy
 from syncforge.infrastructure.first_run import Choice, FirstRun
@@ -89,20 +93,20 @@ class Assistant(QDialog):
         self._choose = chooser
         self._confirm = confirm
         self._on_done = on_done
-        self._folder: Path | None = None
+        self._folders: list[Path] = []
         self._drives: list[DriveOption] = []
-        self._simulation: Simulation | None = None
+        self._simulations: tuple[Simulation, ...] = ()
         self._progress = Progress()
         self._stop = StopRequest()
         self.running = False
-        self.finished_copy: Started | None = None
-        self.setWindowTitle("Protéger un dossier")
+        self.outcome: Batch | None = None
+        self.setWindowTitle("Protéger des dossiers")
         self.setMinimumSize(640, 480)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(28, 24, 28, 20)
         outer.setSpacing(14)
-        outer.addWidget(label("Protéger un dossier", "title"))
+        outer.addWidget(label("Protéger des dossiers", "title"))
         self.step_label = label("", "muted")
         outer.addWidget(self.step_label)
         self.pages = QStackedWidget()
@@ -110,18 +114,23 @@ class Assistant(QDialog):
 
         # 1. The folder
         page, layout = _step(
-            "1. Quel dossier protéger ?",
-            "Choisissez un dossier de cet ordinateur, par exemple Documents ou Photos."
-            " SyncForge ne fait que le lire.",
+            "1. Quels dossiers protéger ?",
+            "Ajoutez un ou plusieurs dossiers de cet ordinateur, par exemple Documents et"
+            " Photos. Ils seront protégés de la même façon, sur la même clé.",
         )
+        self.folder_list = QListWidget()
+        self.folder_list.setAccessibleName("Dossiers à protéger")
+        self.folder_list.currentRowChanged.connect(self._enable)
+        layout.addWidget(self.folder_list, 1)
         row = QHBoxLayout()
-        self.folder_text = label("Aucun dossier choisi.", "muted", wrap=True)
-        row.addWidget(self.folder_text, 1)
-        self.folder_button = _button("Choisir un dossier…")
+        self.folder_button = _button("Ajouter un dossier…")
         self.folder_button.clicked.connect(self._pick_folder)
         row.addWidget(self.folder_button)
+        self.remove_button = _button("Retirer de la liste")
+        self.remove_button.clicked.connect(self._remove_folder)
+        row.addWidget(self.remove_button)
+        row.addStretch(1)
         layout.addLayout(row)
-        layout.addStretch(1)
         self.pages.addWidget(page)
 
         # 2. The drive
@@ -168,8 +177,12 @@ class Assistant(QDialog):
             "SyncForge a calculé ce qu'il va faire. Rien n'a encore été écrit.",
         )
         self.simulation_text = label("", wrap=True)
-        layout.addWidget(self.simulation_text)
-        layout.addStretch(1)
+        self.simulation_text.setAlignment(Qt.AlignmentFlag.AlignTop)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(self.simulation_text)
+        layout.addWidget(scroll, 1)
         self.pages.addWidget(page)
 
         # 5. The first copy
@@ -244,12 +257,13 @@ class Assistant(QDialog):
     def _enable(self, _: object = None) -> None:
         step = self.step
         ready = {
-            0: self._folder is not None,
+            0: bool(self._folders),
             1: self.drive is not None,
             2: True,
-            3: self._simulation is not None and self._simulation.enough_space,
+            3: all_fit(self._simulations),
             4: False,
         }[step]
+        self.remove_button.setEnabled(self.folder_list.currentRow() >= 0)
         self.next_button.setText("Lancer la protection" if step == 3 else "Suivant")
         self.next_button.setEnabled(ready and not self.running)
         self.next_button.setVisible(step < 4)
@@ -279,18 +293,30 @@ class Assistant(QDialog):
     # ----- 1. Folder ----------------------------------------------------------------------
 
     def _pick_folder(self) -> None:
-        chosen = self._choose(self._folder or Path.home())
+        chosen = self._choose(self._folders[-1].parent if self._folders else Path.home())
         if chosen is None:
             return
-        self._folder = chosen
-        self.folder_text.setText(str(chosen))
+        if chosen in self._folders:
+            self._say("Ce dossier est déjà dans la liste.")
+            return
+        self._folders.append(chosen)
+        self.folder_list.addItem(str(chosen))
+        self.folder_list.setCurrentRow(len(self._folders) - 1)
+        self.problem.hide()
+        self._enable()
+
+    def _remove_folder(self) -> None:
+        row = self.folder_list.currentRow()
+        if row < 0:
+            return
+        del self._folders[row]
+        self.folder_list.takeItem(row)
         self.problem.hide()
         self._enable()
 
     def _check_folder(self) -> None:
-        assert self._folder is not None
         try:
-            self._service.check_folder(self._folder)
+            self._service.check_folders(self._folders)
         except SyncForgeError as error:
             self._say(error.message)
             return
@@ -322,21 +348,21 @@ class Assistant(QDialog):
 
     # ----- 4. Simulation ------------------------------------------------------------------
 
-    def _choice(self) -> Choice:
+    def _choices(self) -> list[Choice]:
         drive = self.drive
-        assert self._folder is not None and drive is not None
-        return Choice(self._folder, drive.mount_point, self.policy)
+        assert drive is not None
+        return [Choice(folder, drive.mount_point, self.policy) for folder in self._folders]
 
     def _simulate(self) -> None:
-        self._simulation = None
+        self._simulations = ()
         self.simulation_text.setText("Calcul en cours…")
-        choice = self._choice()
+        choices = self._choices()
 
         def done(result: object) -> None:
-            if isinstance(result, Simulation):
-                self._simulation = result
-                self.simulation_text.setText("\n".join(texts.simulation_text(result)))
-                if not result.enough_space:
+            if isinstance(result, tuple):
+                self._simulations = cast(tuple[Simulation, ...], result)
+                self.simulation_text.setText("\n".join(texts.simulations_text(self._simulations)))
+                if not all_fit(self._simulations):
                     self._say("Pas assez de place sur la clé : rien ne sera lancé.")
             elif isinstance(result, SyncForgeError):
                 self.simulation_text.setText("")
@@ -346,29 +372,31 @@ class Assistant(QDialog):
                 self._say(f"Calcul impossible : {result}")
             self._enable()
 
-        self._run(lambda: self._service.simulate(choice), done)
+        self._run(lambda: self._service.simulate_all(choices), done)
 
     # ----- 5. First copy ------------------------------------------------------------------
 
     def _launch(self) -> None:
-        simulation = self._simulation
-        if simulation is None:
+        simulations = self._simulations
+        if not simulations:
             return
         if not self._confirm(
-            "Lancer la protection ?", "\n".join(texts.simulation_text(simulation))
+            "Lancer la protection ?", "\n".join(texts.simulations_text(simulations))
         ):
             return
-        choice = self._choice()
+        choices = self._choices()
         self._progress = Progress()
         self._stop = StopRequest()
         self.running = True
         self._go(4)
-        self.bar.setRange(0, max(simulation.total_steps, 1))
+        self.bar.setRange(0, max(sum(s.total_steps for s in simulations), 1))
         self.bar.setValue(0)
         self.result_text.setText("")
         self._show_progress()
         self._timer.start()
-        self._run(lambda: self._service.start(choice, self._progress, self._stop), self._finished)
+        self._run(
+            lambda: self._service.start_all(choices, self._progress, self._stop), self._finished
+        )
 
     def _show_progress(self) -> None:
         total = max(self._progress.total, 1)
@@ -386,12 +414,12 @@ class Assistant(QDialog):
         self._timer.stop()
         self.running = False
         self.stop_button.setEnabled(True)
-        if isinstance(result, Started):
-            self.finished_copy = result
+        if isinstance(result, Batch):
+            self.outcome = result
             self._show_progress()
             if result.done:
                 self.bar.setValue(self.bar.maximum())
-            self.result_text.setText(texts.started_text(result))
+            self.result_text.setText(texts.batch_text(result))
         elif isinstance(result, SyncForgeError):
             self.result_text.setText(f"La protection n'a pas pu être lancée : {result.message}")
         elif isinstance(result, BaseException):

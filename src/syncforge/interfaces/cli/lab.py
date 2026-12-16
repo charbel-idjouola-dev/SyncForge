@@ -63,7 +63,7 @@ from typing import Protocol, TextIO
 import syncforge
 from syncforge.application.errors import EntryNotFoundError, SyncForgeError
 from syncforge.application.ports.sync import SyncPair
-from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
+from syncforge.application.ports.volumes import ProbedVolume, VolumeProbe
 from syncforge.application.reports import DecisionKind
 from syncforge.application.volumes.adoption import adopt_volume
 from syncforge.application.volumes.enrollment import enroll_volume
@@ -121,6 +121,7 @@ from syncforge.infrastructure.platform.common.connected import (
     identify_connected,
     refresh_recovery_files,
 )
+from syncforge.infrastructure.platform.common.external_drives import may_hold_copies
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
 from syncforge.infrastructure.run_lock import holder, take_run_lock
 
@@ -206,7 +207,7 @@ def command_list(lab: Lab) -> int:
 
 
 def _writable_removable(lab: Lab, probed: ProbedVolume) -> bool:
-    if probed.drive_type is not DriveType.REMOVABLE:
+    if not may_hold_copies(probed):
         lab.say("The lab only writes on removable drives (USB keys).")
         return False
     if probed.read_only:
