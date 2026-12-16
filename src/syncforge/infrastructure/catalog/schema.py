@@ -415,6 +415,54 @@ CREATE TABLE retention_settings (
 ) STRICT;
 """
 
+SCHEMA_V14 = """
+CREATE TABLE decision_log (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind <> ''),
+    subject TEXT NOT NULL,
+    detail TEXT,
+    about_at INTEGER
+) STRICT;
+
+CREATE INDEX decision_log_by_time ON decision_log (at);
+
+CREATE TRIGGER decision_log_no_update BEFORE UPDATE ON decision_log
+BEGIN SELECT RAISE(ABORT, 'decision_log is append-only'); END;
+
+CREATE TRIGGER decision_log_no_delete BEFORE DELETE ON decision_log
+BEGIN SELECT RAISE(ABORT, 'decision_log is append-only'); END;
+
+INSERT INTO decision_log (at, kind, subject, detail)
+SELECT c.resolved_at, 'conflict', p.name, c.path || char(9) || c.resolution
+FROM sync_conflicts c JOIN sync_pairs p ON p.id = c.pair_id
+WHERE c.resolution IN ('pc', 'key', 'both');
+
+INSERT INTO decision_log (at, kind, subject, detail, about_at)
+SELECT pv.protected_at, 'protect', s.name, bf.source_path, v.created_at
+FROM protected_versions pv
+JOIN file_versions v ON v.id = pv.version_id
+JOIN backup_files bf ON bf.file_id = v.file_id
+JOIN backup_sets s ON s.id = bf.set_id;
+
+INSERT INTO decision_log (at, kind, subject, detail)
+SELECT r.created_at, 'rule_added', s.name, r.pattern
+FROM exclusion_rules r JOIN backup_sets s ON s.id = r.set_id;
+
+INSERT INTO decision_log (at, kind, subject)
+SELECT f.stopped_at, 'stopped', COALESCE(s.name, p.name, '?')
+FROM stopped_protections f
+LEFT JOIN backup_sets s ON s.id = f.protection_id
+LEFT JOIN sync_pairs p ON p.id = f.protection_id;
+
+INSERT INTO decision_log (at, kind, subject, detail)
+SELECT n.named_at, 'drive_renamed', v.label, n.name
+FROM drive_names n JOIN volumes v ON v.id = n.volume_id;
+"""
+"""Catalog v14 (milestone 09 p, D09.6): the person's decisions, apart from the technical
+journal. What was already known is copied in once; deletions confirmed before v14 and
+settings changed before it were not recorded."""
+
 MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V1,
     SCHEMA_V2,
@@ -429,5 +477,6 @@ MIGRATIONS: tuple[str, ...] = (
     SCHEMA_V11,
     SCHEMA_V12,
     SCHEMA_V13,
+    SCHEMA_V14,
 )
 LATEST_SCHEMA_VERSION = len(MIGRATIONS)

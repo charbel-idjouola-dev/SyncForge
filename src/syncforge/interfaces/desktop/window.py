@@ -28,6 +28,7 @@ from syncforge.infrastructure.first_run import FirstRun
 from syncforge.infrastructure.history import History
 from syncforge.infrastructure.protected_data import ProtectedData
 from syncforge.infrastructure.protections import Protections
+from syncforge.infrastructure.reports import Reports
 from syncforge.infrastructure.restoring import Restorer
 from syncforge.infrastructure.versions import Versions
 from syncforge.interfaces.desktop.assistant import Assistant
@@ -38,6 +39,7 @@ from syncforge.interfaces.desktop.history_page import HistoryPage
 from syncforge.interfaces.desktop.home import HomePage
 from syncforge.interfaces.desktop.pages import SettingsPage
 from syncforge.interfaces.desktop.protected_page import ProtectedPage
+from syncforge.interfaces.desktop.reports_page import ReportsPage
 from syncforge.interfaces.desktop.restore_page import RestorePage
 from syncforge.interfaces.desktop.settings import DisplaySettings, save_settings
 from syncforge.interfaces.desktop.theme import Palette, ThemeChoice, resolve, stylesheet
@@ -52,6 +54,7 @@ PAGES = (
     "Décisions",
     "Supports",
     "Historique",
+    "Rapports",
     "Réglages",
 )
 
@@ -63,6 +66,13 @@ def system_is_dark() -> bool | None:
     if scheme is Qt.ColorScheme.Light:
         return False
     return None
+
+
+class _NoDrive:
+    """When no probe is given: no drive is seen (tests building the window by hand)."""
+
+    def list_volumes(self) -> tuple[()]:
+        return ()
 
 
 class MainWindow(QMainWindow):
@@ -80,6 +90,7 @@ class MainWindow(QMainWindow):
         automation: Automation | None = None,
         protected: ProtectedData | None = None,
         versions: Versions | None = None,
+        reports: Reports | None = None,
         run: Runner,
         clock: Callable[[], datetime],
         settings: DisplaySettings,
@@ -130,6 +141,11 @@ class MainWindow(QMainWindow):
             history, clock, go_restore=lambda: self.show_page(PAGES.index("Restaurer"))
         )
         self.settings_page = SettingsPage(settings.theme, self.set_theme, automation)
+        self.reports = ReportsPage(
+            reports or Reports(settings_folder / "lab-catalog.sqlite3", _NoDrive(), clock=clock),
+            clock,
+            go_history=lambda: self.show_page(PAGES.index("Historique")),
+        )
         self.protected = ProtectedPage(
             protected or ProtectedData(settings_folder / "lab-catalog.sqlite3", clock=clock),
             clock,
@@ -152,6 +168,8 @@ class MainWindow(QMainWindow):
                 page = self.restore
             elif name == "Données protégées":
                 page = self.protected
+            elif name == "Rapports":
+                page = self.reports
             else:
                 page = self.history
             self.stack.addWidget(page)
@@ -204,6 +222,8 @@ class MainWindow(QMainWindow):
             self.settings_page.refresh()
         elif current is self.protected:
             self.protected.refresh()
+        elif current is self.reports:
+            self.reports.refresh()
 
     def open_versions(self, source: str, path: str) -> VersionsDialog | None:
         """Historique des versions of one file (09 n), over the window."""

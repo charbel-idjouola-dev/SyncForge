@@ -64,6 +64,7 @@ import syncforge
 from syncforge.application.errors import EntryNotFoundError, SyncForgeError
 from syncforge.application.ports.sync import SyncPair
 from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
+from syncforge.application.reports import DecisionKind
 from syncforge.application.volumes.adoption import adopt_volume
 from syncforge.application.volumes.enrollment import enroll_volume
 from syncforge.application.volumes.restoration import restore_identity
@@ -101,6 +102,7 @@ from syncforge.engines.scanner import Scanner
 from syncforge.engines.two_way import TwoWaySync
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import catalog_id, open_catalog
+from syncforge.infrastructure.catalog.decision_log import SqliteDecisionLog
 from syncforge.infrastructure.catalog.exclusions import SqliteExclusions
 from syncforge.infrastructure.catalog.following import SqliteFollowing
 from syncforge.infrastructure.catalog.integrity import SqliteIntegrityCatalog
@@ -582,6 +584,14 @@ def command_protect(lab: Lab, set_name: str, file: str, number: int, *, protect:
             f"Version {number} is no longer protected."
             if changed
             else f"Version {number} was not protected."
+        )
+    if changed:
+        SqliteDecisionLog(lab.catalog).record(
+            DecisionKind.PROTECT if protect else DecisionKind.UNPROTECT,
+            set_name,
+            at=lab.now(),
+            detail=file.replace("\\", "/"),
+            about_at=version.backed_up_at,
         )
     return OK
 

@@ -27,6 +27,7 @@ from syncforge.application.drives import (
 from syncforge.application.first_run import Progress, StopRequest
 from syncforge.application.ports.sync import KeptCopy, SyncPair
 from syncforge.application.ports.volumes import ProbedVolume, VolumeProbe
+from syncforge.application.reports import DecisionKind, every_text
 from syncforge.domain.enums import CopyCheck, ScheduleKind
 from syncforge.domain.identifiers import SyncPairId, VolumeId, new_volume_id
 from syncforge.domain.paths import RelativePath
@@ -36,6 +37,7 @@ from syncforge.engines.cleanup import CleanupEngine, CleanupReport
 from syncforge.engines.integrity import IntegrityChecker
 from syncforge.engines.two_way import TwoWaySync
 from syncforge.infrastructure.catalog.database import open_catalog
+from syncforge.infrastructure.catalog.decision_log import SqliteDecisionLog
 from syncforge.infrastructure.catalog.integrity import SqliteIntegrityCatalog
 from syncforge.infrastructure.catalog.retention import SqliteRetentionCatalog
 from syncforge.infrastructure.catalog.retention_settings import load_policy
@@ -215,7 +217,10 @@ class DriveCare:
     def set_check_every(self, volume_id: VolumeId, period: timedelta | None) -> None:
         """``None``: never checked automatically. Works with the drive unplugged."""
         with self._db() as db:
-            self._label(db, volume_id)
+            label = self._label(db, volume_id)
+            SqliteDecisionLog(db).record(
+                DecisionKind.CHECK_FREQUENCY, label, at=self._clock(), detail=every_text(period)
+            )
             schedules = SqliteScheduleCatalog(db)
             tasks = [
                 t
@@ -283,6 +288,9 @@ class DriveCare:
                 if c.copy_id in wanted - allowed
             ]
             problem = self._refresh(db, probed, volume_id)
+            SqliteDecisionLog(db).record(
+                DecisionKind.CLEANUP, label, at=now, detail=str(len(report.deleted))
+            )
         return CleanupOutcome(
             label=label,
             deleted=len(report.deleted),
@@ -306,4 +314,7 @@ class DriveCare:
                 raise NotPossible(str(error)) from error
             if name != current or registry.owner_name(volume_id) is None:
                 registry.rename(volume_id, name, at=self._clock())
+                SqliteDecisionLog(db).record(
+                    DecisionKind.DRIVE_RENAMED, current, at=self._clock(), detail=name
+                )
             return name

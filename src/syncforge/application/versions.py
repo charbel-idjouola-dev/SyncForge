@@ -32,6 +32,8 @@ class VersionState(StrEnum):
 class VersionLine:
     key: str
     """Identifies the copy on its drive (a stored copy, a two-way file or kept copy)."""
+    file: str
+    """The file, inside its folder."""
     protection: str
     policy: SetPolicy
     volume_id: VolumeId

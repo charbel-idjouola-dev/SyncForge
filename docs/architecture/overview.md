@@ -369,3 +369,19 @@ point is incomplete). The Restaurer page lists the points and hands the point's 
 to the usual plan, confirmation and restore: nothing is ever deleted.
 
 See `docs/milestones/09o-restore-points.md`.
+
+## Rapports and the person's decisions (milestone 09 p)
+
+Catalog v14 adds `decision_log`, append-only: what the person decided (conflicts,
+confirmed deletions, protected versions, exclusion rules, folders stopped or resumed,
+drives renamed, clean-ups, automatic copies, frequencies, retention rules, start with
+Windows). The migration copies in what the older tables already knew. Each service
+that carries out a decision records it (`SqliteDecisionLog.record`), apart from the
+technical journal (operations, runs, checks), as D09.6 asks.
+
+`application/reports.py` builds the summary of a period (`summarise`) from the
+history events, the protected data and the drives; `technical` is its JSON.
+`infrastructure/reports.py` gathers them; `interfaces/desktop/reports_page.py` shows
+them and exports the report (TXT or JSON).
+
+See `docs/milestones/09p-reports.md`.

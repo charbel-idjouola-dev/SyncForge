@@ -22,6 +22,7 @@ import syncforge
 from syncforge.application.errors import SyncForgeError
 from syncforge.application.ports.sync import SyncPair
 from syncforge.application.ports.volumes import DriveType, ProbedVolume, VolumeProbe
+from syncforge.application.reports import DecisionKind
 from syncforge.domain.backups import BackupSet
 from syncforge.domain.enums import ConflictChoice, SetPolicy, SyncAction
 from syncforge.domain.identifiers import VolumeId, new_volume_id
@@ -33,6 +34,7 @@ from syncforge.engines.mirror import MirrorPlan, plan_mirror
 from syncforge.engines.two_way import TwoWaySync
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
 from syncforge.infrastructure.catalog.database import open_catalog
+from syncforge.infrastructure.catalog.decision_log import SqliteDecisionLog
 from syncforge.infrastructure.catalog.exclusions import SqliteExclusions
 from syncforge.infrastructure.catalog.following import SqliteFollowing
 from syncforge.infrastructure.catalog.sync import SqliteSyncCatalog
@@ -237,6 +239,9 @@ class Decisions:
                 identification=result,
             )
             problem = refresh_recovery_files(db, probed, pair.volume_id, self._clock())
+            SqliteDecisionLog(db).record(
+                DecisionKind.CONFLICT, folder, at=self._clock(), detail=f"{path}\t{choice}"
+            )
         message = f"Conflict on {path} resolved."
         if problem is not None:
             message += f" Recovery files not updated: {problem}"
@@ -325,9 +330,17 @@ class Decisions:
         with self._db() as db:
             if isinstance(proposal.plan, MirrorPlan):
                 backup_set = self._set(db, proposal.folder)
-                return self._apply_mirror(db, backup_set, proposal.plan, wanted)
-            pair = self._pair(db, proposal.folder)
-            return self._apply_sync(db, pair, proposal.plan, wanted)
+                outcome = self._apply_mirror(db, backup_set, proposal.plan, wanted)
+            else:
+                pair = self._pair(db, proposal.folder)
+                outcome = self._apply_sync(db, pair, proposal.plan, wanted)
+            SqliteDecisionLog(db).record(
+                DecisionKind.DELETIONS,
+                proposal.folder,
+                at=self._clock(),
+                detail=f"{len(wanted)}/{len(proposal.deletions)}",
+            )
+            return outcome
 
     def _apply_mirror(
         self,
