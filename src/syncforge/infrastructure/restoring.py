@@ -23,21 +23,32 @@ from pathlib import Path
 
 import syncforge
 from syncforge.application.errors import SyncForgeError
+from syncforge.application.exclusions import is_excluded_by
 from syncforge.application.ports.volumes import ProbedVolume, VolumeProbe
-from syncforge.application.restore import BackupChoice, RestorableFile, new_folder_name
-from syncforge.domain.backups import BackupSet
+from syncforge.application.restore import (
+    BackupChoice,
+    PointContent,
+    RestorableFile,
+    RestorePoint,
+    new_folder_name,
+)
+from syncforge.domain.backups import BackupSet, TrackedFile
 from syncforge.domain.enums import RestoreAction, RestoreItemStatus
 from syncforge.domain.identifiers import new_volume_id
+from syncforge.domain.paths import make_relative_path
+from syncforge.domain.recovery import CopyKind, RecoveryCopy
 from syncforge.domain.restores import RestorePlan, RestoreRequest
 from syncforge.domain.volumes import Identification
 from syncforge.engines.restore import RestoreEngine, plan_restore
 from syncforge.infrastructure.catalog.backups import SqliteBackupCatalog
-from syncforge.infrastructure.catalog.database import open_catalog
+from syncforge.infrastructure.catalog.database import from_micros, open_catalog
+from syncforge.infrastructure.catalog.exclusions import SqliteExclusions
 from syncforge.infrastructure.catalog.recovery import SqliteRecoveryReader
 from syncforge.infrastructure.catalog.restores import SqliteRestoreLog
 from syncforge.infrastructure.catalog.volumes import SqliteVolumeRegistry
 from syncforge.infrastructure.platform.common.connected import adapter_for, identify_connected
 from syncforge.infrastructure.platform.common.local_volume import LocalVolumeAdapter
+from syncforge.infrastructure.protected_data import computer_files
 
 
 class NotPossible(SyncForgeError):
@@ -75,6 +86,48 @@ class Restored:
     protection_folder: Path | None
     """Where the replaced files were set aside, if any."""
     note: str | None
+
+
+_AT_THE_POINT = "('copied', 'unchanged', 'moved', 'unstable', 'error')"
+"""Statuses of the files of the folder during a pass; ``kept`` and ``trashed`` are files
+deleted from the computer before it, so not part of the point."""
+
+
+def _version_at(
+    db: sqlite3.Connection, backup_set: BackupSet, known: TrackedFile, at: int
+) -> RecoveryCopy | None:
+    """The version of the file at that moment, if a copy of it is still on the drive."""
+    row = db.execute(
+        "SELECT v.id, v.sha256, v.size_bytes, v.created_at,"
+        " v.id = (SELECT l.id FROM file_versions l WHERE l.file_id = v.file_id"
+        "  ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)"
+        " FROM file_versions v WHERE v.file_id = ? AND v.created_at <= ?"
+        " ORDER BY v.created_at DESC, v.rowid DESC LIMIT 1",
+        (str(known.file_id), at),
+    ).fetchone()
+    if row is None:
+        return None
+    version_id, sha, size, created, latest = row
+    copy = db.execute(
+        "SELECT path, retired_at FROM stored_copies WHERE version_id = ? AND volume_id = ?"
+        " AND status = 'available' ORDER BY retired_at IS NOT NULL, path LIMIT 1",
+        (str(version_id), str(backup_set.destination_volume_id)),
+    ).fetchone()
+    if copy is None:
+        return None
+    path, retired = copy
+    kind = (
+        CopyKind.TRASH
+        if retired is not None
+        else (CopyKind.CURRENT if latest else CopyKind.VERSION)
+    )
+    return RecoveryCopy(
+        make_relative_path(str(path)),
+        str(sha),
+        int(str(size)),
+        from_micros(int(str(created))),
+        kind,
+    )
 
 
 class Restorer:
@@ -148,6 +201,72 @@ class Restorer:
             RestorableFile(path, (source / path).is_file(), found.get(path, ()))
             for path in sorted(paths, key=str)
         ]
+
+    # ----- Restore points (09 o, D08.9, D09-i) ------------------------------------------
+
+    def points(self, name: str) -> list[RestorePoint]:
+        """Every pass of this backup that went well, most recent first."""
+        with self._db() as db:
+            backup_set = self._set(db, name)
+            rows = db.execute(
+                "SELECT o.id, o.finished_at, (SELECT count(*) FROM operation_items i"
+                f"  WHERE i.operation_id = o.id AND i.status IN {_AT_THE_POINT})"
+                " FROM operations o WHERE o.kind = 'backup' AND o.set_id = ?"
+                " AND o.status = 'completed' ORDER BY o.finished_at DESC",
+                (str(backup_set.id),),
+            ).fetchall()
+        return [
+            RestorePoint(str(op), from_micros(int(str(at))), int(str(count)))
+            for op, at, count in rows
+        ]
+
+    def point(self, name: str, point_id: str) -> PointContent:
+        """Each file as it was at the point. Reads the catalog, and the folder of the
+        computer to count the files added since (never touched)."""
+        with self._db() as db:
+            backup_set = self._set(db, name)
+            row = db.execute(
+                "SELECT finished_at FROM operations WHERE id = ? AND set_id = ?"
+                " AND status = 'completed'",
+                (point_id, str(backup_set.id)),
+            ).fetchone()
+            if row is None:
+                raise NotPossible("This restore point no longer exists.")
+            at = int(str(row[0]))
+            paths = [
+                str(path)
+                for (path,) in db.execute(
+                    "SELECT DISTINCT path FROM operation_items WHERE operation_id = ?"
+                    f" AND status IN {_AT_THE_POINT} ORDER BY path",
+                    (point_id,),
+                )
+            ]
+            tracked = SqliteBackupCatalog(db).tracked_files(backup_set.id)
+            rules = SqliteExclusions(db).rules(backup_set.id)
+            files: list[RestorableFile] = []
+            unavailable: list[str] = []
+            for text in paths:
+                path = make_relative_path(text)
+                known = tracked.get(path)
+                version = None if known is None else _version_at(db, backup_set, known, at)
+                if version is None:
+                    unavailable.append(text)
+                    continue
+                source = Path(backup_set.source_root) / text
+                files.append(RestorableFile(path, source.is_file(), (version,)))
+        point = RestorePoint(point_id, from_micros(at), len(paths))
+        in_point = set(paths)
+        root = Path(backup_set.source_root)
+        newer = (
+            sum(
+                1
+                for path, _ in computer_files(root)
+                if str(path) not in in_point and not is_excluded_by(rules, path)
+            )
+            if root.is_dir()
+            else 0
+        )
+        return PointContent(point, tuple(files), tuple(unavailable), newer)
 
     def default_destination(self, name: str) -> Path:
         with self._db() as db:

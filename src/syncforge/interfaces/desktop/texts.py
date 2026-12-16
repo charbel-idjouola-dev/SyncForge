@@ -28,6 +28,7 @@ from syncforge.application.protected import (
     Level,
 )
 from syncforge.application.protections import RunOutcome, RunPlan
+from syncforge.application.restore import PointContent, RestorePoint
 from syncforge.application.versions import Comparison, DiffKind, VersionLine, VersionState
 from syncforge.domain.enums import SetPolicy, SpaceLevel
 
@@ -771,4 +772,34 @@ def comparison_text(result: Comparison, now: datetime) -> str:
     ]
     if result.more:
         lines.append(f"… et {plural(result.more, 'autre ligne')} de différences.")
+    return "\n".join(lines)
+
+
+# ----- Points de restauration (09 o, D09-i) -----------------------------------------------
+
+
+def point_choice(point: RestorePoint, now: datetime) -> str:
+    """``15 déc. 2026 à 19:46 — 128 fichiers``."""
+    when = moment(point.at, now)
+    return f"{when[:1].upper()}{when[1:]} — {plural(point.files, 'fichier')}"
+
+
+def point_note(content: PointContent, now: datetime) -> str:
+    count = len(content.files)
+    how = "tel qu'il était" if count == 1 else "tels qu'ils étaient"
+    lines = [
+        f"L'état du dossier {moment(content.point.at, now)} :"
+        f" {plural(count, 'fichier')} à remettre {how}."
+    ]
+    if content.newer:
+        added = plural(content.newer, "fichier ajouté", "fichiers ajoutés")
+        lines.append(f"{added} depuis : jamais touché(s), rien n'est supprimé.")
+    if content.unavailable:
+        names = ", ".join(content.unavailable[:5])
+        more = len(content.unavailable) - 5
+        lines.append(
+            f"Point incomplet : {plural(len(content.unavailable), 'fichier')} n'a (n'ont)"
+            f" plus sa version de ce moment sur la clé (nettoyage ou copie abîmée) : {names}"
+            + (f" et {more} autres." if more > 0 else ".")
+        )
     return "\n".join(lines)

@@ -34,7 +34,9 @@ from PySide6.QtWidgets import (
 from syncforge.application.errors import SyncForgeError
 from syncforge.application.restore import (
     BackupChoice,
+    PointContent,
     RestorableFile,
+    RestorePoint,
     matches,
     request_for_version,
     requests_for,
@@ -140,8 +142,33 @@ class RestorePage(QScrollArea):
         self.origin = label("", "muted", wrap=True)
         self.drive_note = label("", "muted", wrap=True)
         self.empty_note = label("Aucune sauvegarde ni miroir pour l'instant.", "muted")
+        # What: some files, or a restore point (09 o, D09-i)
+        self.by_files = QRadioButton("Des fichiers ou des versions")
+        self.by_point = QRadioButton("Un point de restauration : le dossier à une date")
+        self.by_files.setChecked(True)
+        what = QButtonGroup(self)
+        what.addButton(self.by_files)
+        what.addButton(self.by_point)
+        self.by_point.toggled.connect(self._mode_changed)
+        modes = QHBoxLayout()
+        modes.addWidget(self.by_files)
+        modes.addWidget(self.by_point)
+        modes.addStretch(1)
+        self.point_box = QComboBox()
+        self.point_box.currentIndexChanged.connect(self._point_changed)
+        self.point_note = label("", "muted", wrap=True)
+        self._points: list[RestorePoint] = []
+        self.point_content: PointContent | None = None
         outer.addWidget(
-            card(label("Sauvegarde", "section"), self.backup_box, self.origin, self.drive_note)
+            card(
+                label("Sauvegarde", "section"),
+                self.backup_box,
+                self.origin,
+                self.drive_note,
+                modes,
+                self.point_box,
+                self.point_note,
+            )
         )
         outer.addWidget(self.empty_note)
 
@@ -290,6 +317,58 @@ class RestorePage(QScrollArea):
             self.drive_note.style().unpolish(self.drive_note)
             self.drive_note.style().polish(self.drive_note)
         self.new_path.setText(str(self._new_folder) if self._new_folder is not None else "")
+        self._load_points()
+
+    # ----- Restore points (09 o) ----------------------------------------------------------
+
+    @property
+    def point_mode(self) -> bool:
+        return self.by_point.isChecked()
+
+    def _mode_changed(self, _: object = None) -> None:
+        if not self.busy:
+            self._backup_changed()
+
+    def _load_points(self) -> None:
+        """In point mode, the files are those of the point chosen; else the backup's."""
+        choice = self.current
+        self.point_box.setVisible(self.point_mode)
+        self.point_note.setVisible(self.point_mode)
+        self._points = []
+        if self.point_mode and choice is not None:
+            try:
+                self._points = self._service.points(choice.name)
+            except SyncForgeError as error:
+                self._say(f"Lecture impossible : {error.message}", "warning")
+        now = self._clock()
+        self.point_box.blockSignals(True)
+        self.point_box.clear()
+        for point in self._points:
+            self.point_box.addItem(texts.point_choice(point, now))
+        self.point_box.blockSignals(False)
+        self._point_changed()
+
+    def _point_changed(self, _: object = None) -> None:
+        self.point_content = None
+        if self.point_mode:
+            choice, index = self.current, self.point_box.currentIndex()
+            self._files = []
+            self._checked.clear()
+            if choice is not None and 0 <= index < len(self._points):
+                try:
+                    content = self._service.point(choice.name, self._points[index].id)
+                except SyncForgeError as error:
+                    self._say(f"Lecture impossible : {error.message}", "warning")
+                else:
+                    self.point_content = content
+                    self._files = list(content.files)
+                    self._checked = {f.path for f in content.files}  # all, uncheck some
+            if self.point_content is not None:
+                self.point_note.setText(texts.point_note(self.point_content, self._clock()))
+            else:
+                self.point_note.setText(
+                    "Aucun point : un point est créé à chaque sauvegarde réussie."
+                )
         self._fill_tree()
         self._show_versions(None)
 
@@ -438,6 +517,8 @@ class RestorePage(QScrollArea):
         connected = choice is not None and choice.drive_connected
         self.refresh_button.setEnabled(enabled)
         self.backup_box.setEnabled(enabled)
+        for widget in (self.by_files, self.by_point, self.point_box):
+            widget.setEnabled(enabled)
         self.change_button.setEnabled(enabled and choice is not None)
         self.restore_button.setEnabled(enabled and connected and bool(self._checked))
         self.version_button.setEnabled(enabled and connected and self.versions.currentRow() >= 0)
@@ -458,6 +539,8 @@ class RestorePage(QScrollArea):
         if choice is None or not self._checked:
             return
         missing = without_copy(self._files, self._checked)
+        if self.point_content is not None:
+            missing += list(self.point_content.unavailable)
         self._prepare(choice, requests_for(self._files, self._checked), missing)
 
     def _restore_version(self) -> None:
@@ -531,6 +614,11 @@ class RestorePage(QScrollArea):
         lines.append(
             f"{texts.size(plan.bytes_to_write)} à écrire, {texts.size(plan.free_bytes)} libres."
         )
+        if self.point_content is not None:
+            lines.append(
+                f"Point de restauration {texts.moment(self.point_content.point.at, self._clock())}"
+                " : les fichiers ajoutés depuis ne sont pas touchés, rien n'est supprimé."
+            )
         lines.append("Chaque copie est vérifiée avant d'être comptée comme restaurée.")
         title = f"Restaurer {texts.plural(prepared.to_write, 'fichier')} ?"
         if not self._confirm(title, "\n".join(lines)):
@@ -555,6 +643,7 @@ class RestorePage(QScrollArea):
             )
             text += f" {failed} : {first}."
         self._checked.clear()
+        self.by_files.setChecked(True)  # back to the files (and their versions now)
         self._backup_changed()
         self._done_folder = result.destination
         self._say(text, "good" if result.done else "warning")
