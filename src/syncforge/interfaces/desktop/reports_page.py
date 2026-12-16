@@ -151,11 +151,8 @@ class ReportsPage(QScrollArea):
             + texts.protection_line(report)
         )
         self.excluded.setText(
-            f"{texts.plural(report.excluded, 'fichier exclu', 'fichiers exclus')} par vos règles."
-            if report.excluded
-            else ""
+            f"Exclus par vos règles (non comptés ci-dessus) : {texts.number(report.excluded)}"
         )
-        self.excluded.setVisible(bool(report.excluded))
         self._fill(self.copies, [texts.folder_activity(a) for a in report.folders], "Aucune copie.")
         self._fill(self.drives, [texts.drive_activity(d) for d in report.drives], "Aucune clé.")
         self.others.setText(

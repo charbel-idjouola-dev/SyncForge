@@ -43,6 +43,8 @@ def test_the_summary_is_shown(qapp: QApplication, lab: Session, tmp_path: Path) 
     assert page.protection.text().startswith("3 fichiers suivis — Plusieurs supports : 0")
     assert "Copie unique : 2" in page.protection.text()
     assert "Copie abîmée : 1" in page.protection.text()
+    assert page.excluded.text() == "Exclus par vos règles (non comptés ci-dessus) : 0"
+    assert not page.excluded.isHidden()
     assert lines(page.copies) == [
         "Sauvegarde « Documents » : 2 passages, 3 fichiers copiés (19 octets)"
     ]

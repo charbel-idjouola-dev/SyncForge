@@ -24,8 +24,10 @@ start with Windows.
 
 The migration to v14 copies in what the catalog already knew: conflicts the person
 decided (not those that went away by themselves), protected versions, exclusion rules,
-folders stopped, drive names (the old name was not kept). Deletions confirmed and
-settings changed before 0.25 were not recorded and cannot be found again. As for every
+folders stopped, drive names (the old name was not kept). Deletions confirmed,
+protections removed and settings changed before 0.25 were not recorded and cannot be
+found again (the lab found a version protected in 09 n that was no longer protected
+before the migration: the backup `before-v14.bak` showed no protection either). As for every
 migration, the catalog is first copied (`lab-catalog.sqlite3.before-v14.bak`).
 
 ## Lab finding before the lab
@@ -33,7 +35,8 @@ migration, the catalog is first copied (`lab-catalog.sqlite3.before-v14.bak`).
 A drive's fill ratio could be shown as "-7915 %" when the recorded capacity and the
 free space did not come from the same disk (seen in the tests). A ratio that does not
 agree with the figures is no longer shown. A pass the person stopped is not counted as
-failed.
+failed. The number of excluded files is always shown, 0 included, as in Données
+protégées.
 
 ## Tests
 
