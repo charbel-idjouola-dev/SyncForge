@@ -7,7 +7,7 @@ never decides alone where to write: the default is a new folder beside the origi
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import PurePosixPath
 
 from syncforge.domain.enums import SetPolicy
@@ -105,3 +105,32 @@ def new_folder_name(original: str, day: date, taken: Callable[[str], bool]) -> s
 
 def versions_newest_first(file: RestorableFile) -> Sequence[RecoveryCopy]:
     return tuple(reversed(file.copies))
+
+
+# ----- Restore points (milestone 09 o, D08.9, D09-i) -------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RestorePoint:
+    """One pass of a backup or mirror that went well: the state of the folder then."""
+
+    id: str
+    at: datetime
+    """When the pass finished."""
+    files: int
+    """Files of the folder at that moment."""
+
+
+@dataclass(frozen=True, slots=True)
+class PointContent:
+    point: RestorePoint
+    files: tuple[RestorableFile, ...]
+    """Each file as it was at the point: its one copy is the version of that moment."""
+    unavailable: tuple[str, ...]
+    """Files of the point whose version is no longer on the drive (clean-up, damage)."""
+    newer: int
+    """Files of the folder now that were not there at the point: never touched (D08.3)."""
+
+    @property
+    def complete(self) -> bool:
+        return not self.unavailable

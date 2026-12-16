@@ -357,3 +357,15 @@ its fingerprint; it never writes on the drive. `interfaces/desktop/versions_dial
 is the window, opened from Données protégées and from Restaurer.
 
 See `docs/milestones/09n-versions.md`.
+
+## Points de restauration (milestone 09 o)
+
+`application/restore.py` (`RestorePoint`, `PointContent`) and `Restorer.points` /
+`Restorer.point` in `infrastructure/restoring.py`: every completed pass of a backup or
+mirror is a point (D08.9, D09-i). Its files are the items of that pass (files deleted
+from the computer before it are not); each file's version is the latest one created up
+to the end of the pass, if an available copy of it is still on the drive (else the
+point is incomplete). The Restaurer page lists the points and hands the point's files
+to the usual plan, confirmation and restore: nothing is ever deleted.
+
+See `docs/milestones/09o-restore-points.md`.
